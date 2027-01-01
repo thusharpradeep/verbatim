@@ -197,8 +197,6 @@ dialog .end{display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
 @keyframes busy{from{background-position:160% 0}to{background-position:-60% 0}}
 @media (prefers-reduced-motion:reduce){.meter.busy{animation:none}}
 .why button[hidden],.todo button[hidden]{display:none}
-.second{display:flex;align-items:center;gap:14px;justify-content:space-between;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
-.second small{display:block;color:var(--soft)}
 .two{display:flex;gap:8px;flex-wrap:wrap}
 dialog textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--page);color:inherit;resize:vertical}
 .text .fix{text-decoration:underline;text-decoration-color:var(--ok,#1a7f4b);text-decoration-thickness:2px;text-underline-offset:4px}
@@ -221,3 +219,51 @@ dialog textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(-
 .fetch p{margin:0;flex:1 1 230px}
 .later .hint{margin-top:16px}
 .later .fetch{border:0;padding:0;margin:8px 0 0}
+
+.clock.wait{min-width:190px;font-weight:600;white-space:normal}
+
+/* Home: two ways to begin, checking first */
+.pair{display:grid;grid-template-columns:1.12fr 1fr;gap:18px;flex:1 0 auto}
+.pair .zone{min-height:340px;padding:clamp(22px,2.4vw,32px);gap:10px}
+.pair .zone h1{font-size:clamp(28px,2.9vw,38px)}
+.pair .zone .lanes{height:38%}
+.zone.first{background:var(--ink);color:var(--page);--s0:#7cc0f2;--s1:#f3a27d}
+.zone.first p{color:color-mix(in srgb,var(--page) 76%,var(--ink))}
+.zone.first .main{background:var(--mark);color:#201900}
+.zone.first .main:hover{background:color-mix(in srgb,var(--mark) 86%,#fff)}
+:root[data-theme=dark] .zone.first{background:#dfe8ec;color:#14232d;--s0:#1b6fb3;--s1:#b2451f}
+:root[data-theme=dark] .zone.first p{color:#41545f}
+.zone.first :focus-visible{outline-color:var(--mark)}
+.zone .line{margin-top:10px;min-height:48px;padding:0 20px;font-size:16px}
+.note{margin:-8px 2px 0}
+@media(max-width:1120px){.pair{grid-template-columns:1fr}.pair .zone{min-height:216px;padding:24px 42% 24px 26px}.pair .zone .lanes{left:auto;right:0;width:38%;height:100%}.pair .zone.first .lanes{right:12px;height:88%;top:6%}}
+.link{all:unset;cursor:pointer;text-decoration:underline;color:var(--ink)}
+.link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.alt{margin:0 0 14px}
+/* Foot pedal */
+.pads{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:10px;margin:20px 0 12px;perspective:700px}
+.pad{flex-direction:column;gap:4px;min-height:132px;border-radius:10px 10px 16px 16px;background:var(--hush);border:2px solid var(--line);border-bottom-width:9px;white-space:normal;padding:10px}
+.pad svg{width:28px;height:28px}
+.pad b{font-size:17px}
+.pad small{color:var(--soft);font-size:14px}
+.pad.want{border-color:var(--focus);border-style:dashed;border-bottom-style:solid}
+.pad.down{background:var(--s2);border-color:var(--s2);color:var(--page);border-bottom-width:2px;transform:translateY(7px);margin-bottom:0}
+.pad.down small{color:inherit}
+.say{min-height:3em;font-size:16px;color:var(--ink);font-weight:560}
+.say.bad{color:var(--s1)}
+.feet .seg,.feet .set .seg{background:var(--hush)}
+.foot,.foot.main{background:var(--s2)!important;color:var(--page)!important}
+/* Two laptops */
+.roles{display:grid;gap:10px;margin:18px 0}
+.role{flex-direction:column;align-items:flex-start;gap:2px;text-align:left;white-space:normal;padding:16px 18px;border:1px solid var(--line);border-radius:10px;background:var(--page)}
+.role:hover:not(:disabled){background:var(--hush)}
+.role.on{border:2px solid var(--ink);padding:15px 17px}
+.role b{font-size:17px}
+.role span{color:var(--soft)}
+.code{font-size:58px;font-weight:660;font-stretch:88%;letter-spacing:.04em;line-height:1.1;color:var(--ink);margin:14px 0}
+.codes{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:14px}
+.codes label{display:grid;gap:6px;font-weight:560}
+.codein{font-size:24px;width:150px;min-height:48px;letter-spacing:.06em}
+.codes .main{min-height:48px}
+.gone ul{padding-left:20px;margin:0 0 14px;line-height:1.9;font-size:16px}
+.row2{display:flex;gap:10px;justify-content:flex-end;margin-top:22px;flex-wrap:wrap}

@@ -1,6 +1,6 @@
 # Verbatim: notes for coding agents
 
-Rust desktop app. Window: tao + wry (Edge WebView2). Interface: plain HTML/CSS/JS in `ui/`, built into the exe. No Python, no web server. Recordings must never leave the computer. The only network use is `src/fetch.rs`: on request it downloads the fixed files in `models::ALL` from huggingface.co with the curl that is part of Windows, and checks their SHA-256. Do not add any other.
+Rust desktop app. Window: tao + wry (Edge WebView2). Interface: plain HTML/CSS/JS in `ui/`, built into the exe. No Python, no web server. Recordings must never leave the computer, except to a laptop the user paired (see Two laptops). The only internet use is `src/fetch.rs`: on request it downloads the fixed files in `models::ALL` from huggingface.co with the curl that is part of Windows, and checks their SHA-256. Do not add any other.
 
 - `src/worker.rs` runs in a child process (`Verbatim.exe --worker task.json`), prints `@@{json}` lines, and exits when its stdin closes. Order: words (Cohere, 28 s clips cut at quiet moments, each read twice), speakers (Nemotron turns), second listen (Whisper, only where a voice has no words), voice matching (WeSpeaker, only if needed).
 - Cohere reports no confidence. `assign::doubt` compares the normal reading with one stretched by 5% and marks the words that differ. Do not use Whisper for that comparison: it invents text in heavy noise.
@@ -11,6 +11,10 @@ Rust desktop app. Window: tao + wry (Edge WebView2). Interface: plain HTML/CSS/J
 - Do not copy code from the Sondine repository: it is AGPL. The patch follows the Apache-2.0 DiCoW code.
 - Video: the `<video>` element is muted and follows the `<audio>` clock (`film` in `app.js`). Formats WebView2 cannot show get a small H.264 copy in the temp folder.
 - `src/engine.rs` calls the CrispASR 0.8.61 C interface (`crispasr.dll`). Struct layouts mirror its Python binding `_binding.py`; re-check them before changing the version.
+- Full stops after um and uh: the speech model writes them at pauses. `assign::soften` turns them into commas when the same person goes on. For older transcripts it is in the menu.
+- Sound (`App::prepare`): one recording is read at a time, into `.part` files, and the result is kept in `sound/` in the data folder (`tidy_sound` limits it). Reading a 3 hour recording takes minutes; the interface shows how far it is (`ready` in `app.js`). Never throw this away at start again: Play stayed dead for minutes without a word.
+- Foot pedal: `src/pedal.rs` reads buttons of any HID device with Raw Input and sends `window.pedal(id, down)`. It never reads keyboards; pedals that send keys are handled in `app.js`. No model is built in, the user presses each pedal once.
+- Two laptops: `src/link.rs` is the protected connection (SPAKE2 pairing with a six digit code, then Noise NNpsk0), `src/lan.rs` decides what runs where. `App::own` is always local, `App::there` passes on, `App::here` does the work. `MAY` lists what the other laptop may ask. Paths from outside must lie in `received/`. `Shell::admit` adds one firewall rule for this program and the local network only. Settings of one laptop (`local.vbt`: pedals, pairings) never go to the other.
 - `src/app.rs` holds every request the interface can make. API errors use the key `error`; never use that key for data.
 - Row flags: `words`, `speaker`, `overlap`, `gap`, `recovered`, `deep`. A row needs review while it has flags and `done` is false.
 - The text of a row always equals its words joined. `retime()` in `app.js` keeps word times when text is edited.
@@ -41,6 +45,5 @@ Input: a recording (or a transcript already in the app) plus a Word file, a text
 
 `engine/deep-gpu.exe` (DiCoW through Vulkan) works on an RTX 3050 4 GB: 327 places of a 210 minute recording in 14 minutes, about 2.6 s each (the processor needed about 20 s in our tests).
 
-## Planned after that
-1. USB foot pedal (HID): play while pressed, rewind on release, back and forward pedals. Ask for brand and model.
-2. Another laptop on the home network runs the models. Needs pairing and encryption; recordings must not cross the network in the clear.
+## Not tested on real hardware yet
+The pedal reader with a real pedal, the firewall question, and two real laptops on a cable. Tested: two copies on one computer, the Windows build of the connection under Wine, and made-up pedal presses. `examples/probe.rs` prints pedal presses and tries the network part without the window.

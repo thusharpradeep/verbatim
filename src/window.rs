@@ -4,7 +4,7 @@ use crate::media::EXT;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tao::dpi::{LogicalSize, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -73,6 +73,26 @@ impl Shell for Win {
     fn awake(&self, on: bool) {
         unsafe { SetThreadExecutionState(if on { 0x8000_0001 } else { 0x8000_0000 }) };
     }
+    /// One firewall rule for this program only, and only for the local network. Windows asks the user.
+    fn admit(&self) -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let rule = format!("Verbatim {}", &crate::store::mix("rule", exe.to_string_lossy().as_bytes())[..8]);
+        let there = || crate::media::quiet(std::process::Command::new("netsh").args(["advfirewall", "firewall", "show", "rule"]).arg(format!("name={rule}"))).output().is_ok_and(|o| o.status.success());
+        if there() {
+            return Ok(());
+        }
+        let args = wide(format!("advfirewall firewall add rule name=\"{rule}\" dir=in action=allow program=\"{}\" remoteip=localsubnet profile=any", exe.display()));
+        let r = unsafe { ShellExecuteW(self.0 as *mut c_void, wide("runas").as_ptr(), wide("netsh.exe").as_ptr(), args.as_ptr(), std::ptr::null(), 0) };
+        if r > 32 {
+            for _ in 0..30 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if there() {
+                    return Ok(());
+                }
+            }
+        }
+        Err("Windows did not allow it, so the other laptop could not connect. Try again and choose Yes when Windows asks.".into())
+    }
 }
 
 enum Ui {
@@ -98,6 +118,10 @@ pub fn run(home: PathBuf, data: PathBuf) {
     }
     let win = wb.build(&el).expect("window");
     let app: Arc<App> = App::new(home, data.clone(), Box::new(Win(win.hwnd() as isize)));
+    let tx = Mutex::new(el.create_proxy());
+    crate::pedal::listen(move |p| {
+        let _ = tx.lock().unwrap().send_event(Ui::Js(format!("window.pedal({},{})", serde_json::json!(p.id), p.down)));
+    });
     let mut ctx = WebContext::new(Some(data.join("view")));
     let (a, tx) = (app.clone(), el.create_proxy());
     let view = WebViewBuilder::new_with_web_context(&mut ctx)

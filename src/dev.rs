@@ -16,10 +16,13 @@ impl Shell for Dev {
         println!("reveal {}", p.display())
     }
     fn awake(&self, _: bool) {}
+    fn admit(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 pub fn run(home: PathBuf, data: PathBuf) {
     let app = App::new(home, data, Box::new(Dev));
-    let srv = tiny_http::Server::http("127.0.0.1:7878").unwrap();
+    let srv = tiny_http::Server::http(format!("127.0.0.1:{}", std::env::var("VERBATIM_PORT").unwrap_or("7878".into()))).unwrap();
     println!("ready");
     for mut q in srv.incoming_requests() {
         let app = app.clone();

@@ -88,8 +88,8 @@ pub fn extract(ffmpeg: &Path, src: &Path, wav: &Path, listen: &Path, info: &Info
     let mut c = Command::new(ffmpeg);
     c.args(["-hide_banner", "-nostdin", "-v", "error", "-y", "-progress", "pipe:1", "-protocol_whitelist", "file,pipe,crypto", "-i"]).arg(src)
         .args(["-filter_complex", &graph])
-        .args(["-map", "[x]", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-rf64", "auto"]).arg(wav)
-        .args(["-map", "[y]", "-ar", "44100", "-ac", "1", "-c:a", "aac", "-b:a", "112k", "-movflags", "+faststart"]).arg(listen)
+        .args(["-map", "[x]", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-rf64", "auto", "-f", "wav"]).arg(wav)
+        .args(["-map", "[y]", "-ar", "44100", "-ac", "1", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "112k", "-movflags", "+faststart", "-f", "mp4"]).arg(listen)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = quiet(&mut c).spawn().map_err(|e| format!("The media reader could not start: {e}"))?;
     let out = BufReader::new(child.stdout.take().unwrap());

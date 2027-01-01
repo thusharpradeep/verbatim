@@ -26,6 +26,8 @@ pub trait Shell: Send + Sync {
     fn open_url(&self, url: &str);
     fn reveal(&self, p: &Path);
     fn awake(&self, on: bool);
+    /// Let laptops on the same network reach this program.
+    fn admit(&self) -> R<()>;
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -81,7 +83,12 @@ pub struct App {
     pub models: Arc<Models>,
     fetch: Arc<Fetch>,
     pub shell: Box<dyn Shell>,
-    temp: PathBuf,
+    pub temp: PathBuf,
+    sounds: PathBuf,
+    making: Mutex<()>,
+    /// What sound is being made now and how far it is.
+    made: Mutex<(String, f32)>,
+    pub lan: crate::lan::Lan,
     job: Mutex<Job>,
     child: Mutex<Option<Arc<Mutex<Child>>>>,
     cancelled: AtomicBool,
@@ -99,13 +106,13 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 impl Reply {
-    fn json(v: Value) -> Self {
+    pub fn json(v: Value) -> Self {
         Reply { status: 200, kind: "application/json", headers: vec![], body: v.to_string().into_bytes() }
     }
-    fn file(kind: &'static str, b: &[u8]) -> Self {
+    pub fn file(kind: &'static str, b: &[u8]) -> Self {
         Reply { status: 200, kind, headers: vec![], body: b.to_vec() }
     }
-    fn missing() -> Self {
+    pub fn missing() -> Self {
         Reply { status: 404, kind: "text/plain", headers: vec![], body: b"Not found".to_vec() }
     }
 }
@@ -136,7 +143,11 @@ impl App {
         let temp = std::env::temp_dir().join("Verbatim-audio");
         let _ = std::fs::remove_dir_all(&temp);
         let _ = std::fs::create_dir_all(&temp);
-        let a = Arc::new(App { models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), store: Store::new(data), home, shell, temp, job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
+        let sounds = data.join("sound");
+        let _ = std::fs::create_dir_all(&sounds);
+        let a = Arc::new(App { sounds, making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
+        a.tidy_sound();
+        a.lan_start();
         let b = a.clone();
         std::thread::spawn(move || {
             b.look_for_card();
@@ -218,12 +229,13 @@ impl App {
         }
     }
     fn sound(&self, id: &str, what: &str) -> PathBuf {
-        self.temp.join(format!("{id}.{what}"))
+        self.sounds.join(format!("{id}.{what}"))
     }
 
     fn state(&self) -> Value {
         json!({
             "models": self.models.status(),
+            "local": self.lan_state(false),
             "fetch": self.fetch.state(),
             // Started by the installer, which already said what will be downloaded.
             "first": std::env::args().any(|a| a == "--first"),
@@ -457,27 +469,81 @@ impl App {
 
     /// Get the recording's sound ready, reusing it if this session already did.
     fn prepare(&self, id: &str, src: &Path) -> R<i64> {
-        let (wav, listen, peaks) = (self.sound(id, "wav"), self.sound(id, "m4a"), self.sound(id, "json"));
-        if !peaks.is_file() {
-            if !src.is_file() {
-                return Err("The recording is no longer where it was. Put it back, or open it from its new place.".into());
-            }
-            let ff = self.tool("ffmpeg");
-            let info = media::probe(&ff, src)?;
-            media::extract(&ff, src, &wav, &listen, &info, |c| {
-                let c = Arc::new(Mutex::new(c));
-                *self.child.lock().unwrap() = Some(c.clone());
-                c
-            }, |p| self.set(|j| if j.stage == "sound" { j.p = p }))?;
-            self.check()?;
-            let pcm = media::read_wav(&wav)?;
-            let ms = pcm.len() as i64 / 16;
-            let v = json!({"ms": ms, "video": info.video, "peaks": media::peaks(&pcm, 2400)});
-            std::fs::write(&peaks, v.to_string()).map_err(|e| e.to_string())?;
+        let ready = || -> Option<i64> {
+            let v: Value = serde_json::from_slice(&std::fs::read(self.sound(id, "json")).ok()?).ok()?;
+            (self.sound(id, "m4a").is_file() && self.sound(id, "wav").is_file()).then(|| v["ms"].as_i64())?
+        };
+        if let Some(ms) = ready() {
             return Ok(ms);
         }
-        let v: Value = std::fs::read(&peaks).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The sound could not be read")?;
-        Ok(v["ms"].as_i64().unwrap_or(0))
+        // One at a time: whoever asks second waits, and then finds it done.
+        let _one = self.making.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ms) = ready() {
+            return Ok(ms);
+        }
+        if !src.is_file() {
+            return Err("The recording is no longer where it was. Put it back, or open it from its new place.".into());
+        }
+        let ff = self.tool("ffmpeg");
+        let info = media::probe(&ff, src)?;
+        let (wav, listen) = (self.sound(id, "wav.part"), self.sound(id, "m4a.part"));
+        *self.made.lock().unwrap() = (id.into(), 0.0);
+        let r = media::extract(&ff, src, &wav, &listen, &info, |c| {
+            let c = Arc::new(Mutex::new(c));
+            *self.child.lock().unwrap() = Some(c.clone());
+            c
+        }, |p| {
+            *self.made.lock().unwrap() = (id.into(), p);
+            self.set(|j| if j.stage == "sound" { j.p = p })
+        }).and_then(|_| self.check());
+        self.made.lock().unwrap().0.clear();
+        if let Err(e) = r {
+            let _ = std::fs::remove_file(&wav);
+            let _ = std::fs::remove_file(&listen);
+            return Err(e);
+        }
+        let pcm = media::read_wav(&wav)?;
+        let ms = pcm.len() as i64 / 16;
+        let v = json!({"ms": ms, "video": info.video, "peaks": media::peaks(&pcm, 2400), "src": src});
+        for (from, to) in [(&wav, "wav"), (&listen, "m4a")] {
+            std::fs::rename(from, self.sound(id, to)).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(self.sound(id, "json"), v.to_string()).map_err(|e| e.to_string())?;
+        Ok(ms)
+    }
+
+    /// The sound of recent recordings is kept between starts, so that a long one plays at once.
+    /// It goes when the transcript or the recording itself is gone, or when newer ones need the room.
+    fn tidy_sound(&self) {
+        let mut keep: Vec<(std::time::SystemTime, u64, String)> = vec![];
+        let mut sizes: HashMap<String, (std::time::SystemTime, u64)> = HashMap::new();
+        for f in std::fs::read_dir(&self.sounds).into_iter().flatten().flatten() {
+            let (name, Ok(m)) = (f.file_name().to_string_lossy().into_owned(), f.metadata()) else { continue };
+            let (id, kind) = name.split_once('.').unwrap_or((&name, ""));
+            if kind == "mp4" || kind.ends_with("part") || !self.store.has(id) {
+                let _ = std::fs::remove_file(f.path());
+                continue;
+            }
+            let e = sizes.entry(id.into()).or_insert((std::time::UNIX_EPOCH, 0));
+            *e = (e.0.max(m.modified().unwrap_or(std::time::UNIX_EPOCH)), e.1 + m.len());
+        }
+        for (id, (t, n)) in sizes {
+            let src = std::fs::read(self.sound(&id, "json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["src"].as_str().map(PathBuf::from));
+            if src.is_some_and(|s| s.is_file()) { keep.push((t, n, id)) } else { self.drop_sound(&id) }
+        }
+        keep.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut sum = 0;
+        for (i, (_, n, id)) in keep.into_iter().enumerate() {
+            sum += n;
+            if i >= 12 || sum > 6 << 30 {
+                self.drop_sound(&id)
+            }
+        }
+    }
+    fn drop_sound(&self, id: &str) {
+        for k in ["wav", "m4a", "json", "mp4"] {
+            let _ = std::fs::remove_file(self.sound(id, k));
+        }
     }
 
     fn work(self: &Arc<Self>, id: &str, language: &str, speakers: usize, rows: Option<Vec<Row>>) -> R<Outcome> {
@@ -600,7 +666,11 @@ impl App {
     }
 
     fn start(self: &Arc<Self>, b: &Value) -> R<Value> {
-        let src = PathBuf::from(b["path"].as_str().unwrap_or(""));
+        // Again from the same recording, or a new file.
+        let src = match b["of"].as_str() {
+            Some(id) => PathBuf::from(self.store.get(id)?.src),
+            None => PathBuf::from(b["path"].as_str().unwrap_or("")),
+        };
         let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
         if !media::EXT.contains(&ext.as_str()) {
             return Err("Choose an audio or video file. This type is not supported.".into());
@@ -625,6 +695,7 @@ impl App {
         let o = self.work(&i, &language, speakers, None)?;
         let turns = o.turns;
         let mut rows = o.rows;
+        crate::assign::soften(&mut rows);
         let spelled = if self.store.settings().uk { british(&mut rows) } else { vec![] };
         let mut d = Doc { id: i, src: src.to_string_lossy().into(), name: n, ms, created: store::now(), updated: 0, language, method: o.method, notes: o.notes, seconds: o.seconds, mixed: o.mixed, speakers: (1..=o.speakers).map(|k| Speaker { name: format!("Speaker {k}") }).collect(), rows, spelled, ..Default::default() };
         self.store.set_found(&d.id, None)?;
@@ -646,6 +717,11 @@ impl App {
             Some(t) => (crate::word::from_text(t), true),
             None => (crate::word::File::open(&file)?.0, file.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"))),
         };
+        // Sent by the other laptop: it is in memory now and need not lie around.
+        let from = b["word_from"].as_str().map(String::from);
+        if from.is_some() && file.starts_with(self.temp.join("in")) {
+            let _ = std::fs::remove_file(&file);
+        }
         crate::word::File::read(bytes.clone())?;
         let st = self.store.settings();
         let fresh = plain || !st.template.is_empty() && b["template"] == json!(true);
@@ -686,6 +762,7 @@ impl App {
             if let Some(f) = a.store.found(&id) {
                 deep::merge(&mut heard.rows, &mut heard.speakers, &f);
             }
+            crate::assign::soften(&mut heard.rows);
             let how = crate::proof::How { strict: st.strict, voices: fresh };
             a.stage("match", 0.0);
             let f = crate::word::File::read(bytes.clone())?;
@@ -703,7 +780,7 @@ impl App {
             let (mut rows, speakers) = crate::proof::decide(draft, &got, &how);
             let spelled = if st.uk { british(&mut rows) } else { vec![] };
             let parts = if fresh { vec![] } else { rows.iter().filter_map(|r| r.p.map(|p| p as u32)).collect() };
-            let mut d = Doc { id: p, src: heard.src, name: n, ms: heard.ms, created: store::now(), language: heard.language, method: heard.method, notes, speakers, rows, word: Some(if is_pasted { "(pasted text)".into() } else { file.to_string_lossy().into() }), parts, fresh, spelled, ..Default::default() };
+            let mut d = Doc { id: p, src: heard.src, name: n, ms: heard.ms, created: store::now(), language: heard.language, method: heard.method, notes, speakers, rows, word: Some(if is_pasted { "(pasted text)".into() } else { from.unwrap_or_else(|| file.to_string_lossy().into()) }), parts, fresh, spelled, ..Default::default() };
             a.store.set_word(&d.id, &bytes)?;
             a.store.put(&mut d)
         })
@@ -745,22 +822,22 @@ impl App {
         Ok(json!({"name": s.template, "lines": f.lines(), "plan": s.plan, "result": show}))
     }
 
-    fn save_word(&self, d: &Doc) -> R<Value> {
-        let was = PathBuf::from(d.word.as_deref().ok_or("This transcript does not come from a Word file.")?);
+    pub fn word_bytes(&self, d: &Doc) -> R<Vec<u8>> {
+        d.word.as_ref().ok_or("This transcript does not come from a Word file.")?;
         let st = self.store.settings();
         let out = match &st.plan {
             Some(p) if d.fresh && !st.template.is_empty() => crate::word::File::template(self.store.template()?)?.fill(p, d)?,
             _ if d.fresh => {
-                let p = self.temp.join("plain.docx");
-                export::write(d, &p, false)?;
-                let b = std::fs::read(&p).map_err(|e| e.to_string())?;
-                let _ = std::fs::remove_file(&p);
-                b
+                self.export_bytes(d, "docx", false)?
             }
             _ => crate::word::File::read(self.store.word(&d.id)?)?.export(d)?,
         };
         // Never hand over a file that cannot be read back.
         crate::word::File::read(out.clone()).map_err(|e| format!("The corrected file did not pass its own check, so it was not saved. {e}"))?;
+        Ok(out)
+    }
+    pub fn keep_word(&self, d: &Doc, out: Vec<u8>) -> R<Value> {
+        let was = PathBuf::from(d.word.as_deref().unwrap_or(""));
         let stem = d.name.trim_end_matches(" (checked)").to_string();
         let Some(p) = self.shell.save_as(&format!("{stem} corrected.docx"), "docx") else { return Ok(json!({})) };
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or(p.into());
@@ -771,6 +848,35 @@ impl App {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
         *self.exported.lock().unwrap() = Some(p);
         Ok(json!({"saved": name}))
+    }
+
+    pub fn export_bytes(&self, d: &Doc, ext: &str, times: bool) -> R<Vec<u8>> {
+        if !["docx", "txt", "srt"].contains(&ext) {
+            return Err("Unknown kind of file".into());
+        }
+        let p = self.temp.join(format!("{}.{ext}", crate::link::hex(&crate::link::random::<8>())));
+        export::write(d, &p, times)?;
+        let b = std::fs::read(&p).map_err(|e| e.to_string());
+        let _ = std::fs::remove_file(&p);
+        b
+    }
+    pub fn keep_export(&self, d: &Doc, ext: &str, out: Vec<u8>) -> R<Value> {
+        let Some(mut p) = self.shell.save_as(&format!("{} transcript.{ext}", d.name), ext) else { return Ok(json!({"cancelled": true})) };
+        if p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) != Some(ext.into()) {
+            p = PathBuf::from(format!("{}.{ext}", p.display()));
+        }
+        if p == Path::new(&d.src) {
+            return Err("Choose a different name, so the recording is not replaced.".into());
+        }
+        std::fs::write(&p, out).map_err(|e| format!("The file could not be saved. If it is open in another program, close it and try again. {e}"))?;
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+        *self.exported.lock().unwrap() = Some(p);
+        Ok(json!({"saved": name}))
+    }
+    pub fn reveal(&self) {
+        if let Some(p) = self.exported.lock().unwrap().as_ref() {
+            self.shell.reveal(p)
+        }
     }
 
     fn relabel(self: &Arc<Self>, b: &Value) -> R<Value> {
@@ -799,13 +905,31 @@ impl App {
                 "/app.js" => Reply::file("text/javascript; charset=utf-8", include_bytes!("../ui/app.js")),
                 "/fonts/sans.woff2" => Reply::file("font/woff2", include_bytes!("../ui/fonts/instrument-sans-latin-standard-normal.woff2")),
                 "/fonts/serif.woff2" => Reply::file("font/woff2", include_bytes!("../ui/fonts/source-serif-4-latin-wght-normal.woff2")),
-                _ => match path.strip_prefix("/sound/") {
+                _ => match self.server() {
+                    Some(p) => self.there(&p, method, path, range, body),
+                    None => self.here(method, path, range, body),
+                },
+            };
+        }
+        let what = path.strip_prefix("/api/").unwrap_or("");
+        if let Some(r) = self.own(what, &serde_json::from_slice(body).unwrap_or(Value::Null)) {
+            return Reply::json(r.unwrap_or_else(|e| json!({"error": e})));
+        }
+        match self.server() {
+            Some(p) => self.there(&p, method, path, range, body),
+            None => self.here(method, path, range, body),
+        }
+    }
+
+    /// What this computer does itself.
+    pub fn here(self: &Arc<Self>, method: &str, path: &str, range: Option<&str>, body: &[u8]) -> Reply {
+        if method == "GET" {
+            return match path.strip_prefix("/sound/") {
                     Some(id) if id.bytes().all(|b| b.is_ascii_hexdigit()) => ranged(&self.sound(id, "m4a"), range, "audio/mp4"),
                     _ => match path.strip_prefix("/film/") {
                         Some(id) if id.bytes().all(|b| b.is_ascii_hexdigit()) => self.film(id, range),
                         _ => Reply::missing(),
                     },
-                },
             };
         }
         let b: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
@@ -844,15 +968,24 @@ impl App {
         Ok(match what {
             "state" => self.state(),
             "job" => serde_json::to_value(&*self.job.lock().unwrap()).unwrap(),
-            "pick" => json!({"path": self.shell.pick(b["word"] == json!(true))}),
             "start" => return self.start(b),
             "proof" => return self.proof(b),
+            "soften" => {
+                let mut d: Doc = serde_json::from_value(b["doc"].clone()).map_err(|e| e.to_string())?;
+                let n = crate::assign::soften(&mut d.rows);
+                json!({"n": n, "rows": d.rows})
+            }
             "template" => {
-                let Some(p) = self.shell.pick(true) else { return Ok(json!({"cancelled": true})) };
-                let (bytes, f) = crate::word::File::open(&p)?;
+                let sent = b["path"].as_str().map(PathBuf::from);
+                let Some(p) = sent.clone().or_else(|| self.shell.pick(true)) else { return Ok(json!({"cancelled": true})) };
+                let opened = crate::word::File::open(&p);
+                if sent.is_some() {
+                    let _ = std::fs::remove_file(&p);
+                }
+                let (bytes, f) = opened?;
                 self.store.set_template(&bytes)?;
                 let mut s = self.store.settings();
-                s.template = p.file_name().and_then(|n| n.to_str()).unwrap_or("Template").into();
+                s.template = b["name"].as_str().or(p.file_name().and_then(|n| n.to_str())).unwrap_or("Template").into();
                 s.plan = f.plan();
                 self.store.set_settings(&s)?;
                 return self.template();
@@ -880,7 +1013,7 @@ impl App {
             }
             "save-word" => {
                 let d: Doc = serde_json::from_value(b["doc"].clone()).map_err(|e| e.to_string())?;
-                return self.save_word(&d);
+                return self.keep_word(&d, self.word_bytes(&d)?);
             }
             "sample" => return self.start(&json!({"path": self.home.join("Practice conversation.wav"), "language": "en"})),
             "cancel" => {
@@ -908,6 +1041,10 @@ impl App {
                     }, |p| *self.film_done.lock().unwrap() = p)?;
                 }
                 json!({})
+            }
+            "sound-progress" => {
+                let m = self.made.lock().unwrap();
+                json!({"on": !m.0.is_empty(), "mine": m.0 == id, "p": m.1})
             }
             "film-progress" => json!({"p": *self.film_done.lock().unwrap()}),
             "film-stop" => {
@@ -979,30 +1116,17 @@ impl App {
             }
             "delete" => {
                 self.halt(Some(id), false);
+                let src = self.store.get(id).map(|d| d.src).unwrap_or_default();
                 self.store.remove(id)?;
+                self.drop_sound(id);
+                self.drop_received(&src);
                 json!({})
             }
             "relabel" => return self.relabel(b),
             "export" => {
                 let d: Doc = serde_json::from_value(b["doc"].clone()).map_err(|e| e.to_string())?;
                 let ext = b["kind"].as_str().unwrap_or("docx");
-                let Some(mut p) = self.shell.save_as(&format!("{} transcript.{ext}", d.name), ext) else { return Ok(json!({"cancelled": true})) };
-                if p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) != Some(ext.into()) {
-                    p = PathBuf::from(format!("{}.{ext}", p.display()));
-                }
-                if p == Path::new(&d.src) {
-                    return Err("Choose a different name, so the recording is not replaced.".into());
-                }
-                export::write(&d, &p, b["times"] != json!(false))?;
-                let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
-                *self.exported.lock().unwrap() = Some(p);
-                json!({"saved": name})
-            }
-            "reveal" => {
-                if let Some(p) = self.exported.lock().unwrap().as_ref() {
-                    self.shell.reveal(p)
-                }
-                json!({})
+                return self.keep_export(&d, ext, self.export_bytes(&d, ext, b["times"] != json!(false))?);
             }
             "settings" => {
                 let s: Settings = serde_json::from_value(b.clone()).map_err(|e| e.to_string())?;

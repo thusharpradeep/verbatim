@@ -334,7 +334,9 @@ fn tidy(run: &[Word]) -> Vec<Word> {
         w[0].t = c.to_uppercase().chain(w[0].t.chars().skip(1)).collect();
     }
     let last = w.last_mut().unwrap();
-    if last.t.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+    if matches!(last.t.as_str(), "um" | "uh" | "uhm" | "er" | "erm") && run.len() > 1 {
+        last.t.push(',');
+    } else if last.t.ends_with(|c: char| c.is_ascii_alphanumeric()) {
         last.t.push(if ask { '?' } else { '.' });
     }
     w

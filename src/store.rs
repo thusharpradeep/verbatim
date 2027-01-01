@@ -137,6 +137,12 @@ impl Store {
     pub fn set_settings(&self, s: &Settings) -> Result<(), String> {
         self.write(&self.dir.join("settings.vbt"), s)
     }
+    pub fn local<T: DeserializeOwned + Default>(&self) -> T {
+        self.read(&self.dir.join("local.vbt")).unwrap_or_default()
+    }
+    pub fn set_local<T: Serialize>(&self, l: &T) -> Result<(), String> {
+        self.write(&self.dir.join("local.vbt"), l)
+    }
     pub fn list(&self) -> Vec<Meta> {
         self.read(&self.dir.join("index.vbt")).unwrap_or_default()
     }

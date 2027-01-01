@@ -1,6 +1,6 @@
 [package]
 name = "verbatim"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 
 [[bin]]
@@ -21,6 +21,10 @@ rustfft = "6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "ndarray"] }
 ndarray = "0.16"
+snow = "0.10"
+spake2 = "0.4"
+if-addrs = "0.16"
+getrandom = "0.3"
 tiny_http = { version = "0.12", optional = true }
 
 [target.'cfg(windows)'.dependencies]

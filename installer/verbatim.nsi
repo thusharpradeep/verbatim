@@ -24,7 +24,7 @@ VIAddVersionKey LegalCopyright "See THIRD-PARTY.md for the parts by others"
 !define MUI_ICON "${RES}/icon.ico"
 !define MUI_UNICON "${RES}/icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "Set up Verbatim"
-!define MUI_WELCOMEPAGE_TEXT "Verbatim writes down recordings and videos and tells you who said what. It works on this computer only: recordings never leave it.$\r$\n$\r$\nAfter installing, Verbatim opens and downloads its speech files once, about 4 GB. It tells you how long that takes, and you can pause it.$\r$\n$\r$\nYou need Windows 10 or 11 (64-bit), 5 GB of free space and 8 GB of memory. 16 GB is better."
+!define MUI_WELCOMEPAGE_TEXT "Verbatim writes down recordings and videos and tells you who said what. It works on this computer only: recordings never leave it.$\r$\n$\r$\nAfter installing, Verbatim opens and downloads its speech files once, about 4 GB. It tells you how long that takes, and you can pause it. If another laptop will do the work, this one does not need them: choose Use another laptop on that page.$\r$\n$\r$\nYou need Windows 10 or 11 (64-bit), 5 GB of free space and 8 GB of memory. 16 GB is better."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES

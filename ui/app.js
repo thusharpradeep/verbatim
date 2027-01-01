@@ -3,16 +3,17 @@ const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelecto
 const root=$('#app'),audio=$('#audio'),INAUDIBLE='[inaudible]'
 const ICON={
  back:'<path d="M15 5l-7 7 7 7"/>',down:'<path d="M6 9l6 6 6-6"/>',undo:'<path d="M4 10h10a5 5 0 010 10h-3M8 5l-5 5 5 5"/>',redo:'<path d="M20 10H10a5 5 0 000 10h3M16 5l5 5-5 5"/>',
- find:'<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',more:'<circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/>',gear:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+ find:'<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',more:'<circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/>',two:'<rect x="2.5" y="5" width="8" height="6" rx="1"/><rect x="13.5" y="13" width="8" height="6" rx="1"/><path d="M6.5 11v5h7"/>',foot:'<path d="M3 17h18M4 17l3-9h10l3 9M9.5 8v9M14.5 8v9"/>',gear:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
  play:'<path d="M7 4.5v15l12-7.5z"/>',pause:'<path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/>',b3:'<path d="M4 5v5h5M4.5 10a8 8 0 112 8"/>',f3:'<path d="M20 5v5h-5M19.5 10a8 8 0 10-2 8"/>',ok:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',bin:'<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',ear:'<path d="M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 010 6M19 6.5a8 8 0 010 11"/>'}
 const ico=n=>{const t=document.createElement('template');t.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;return t.content.firstChild}
 // h('button.main',{onclick},'text',node) builds elements; text is never parsed as HTML.
 function h(tag,...kids){const[n,...c]=tag.split('.'),e=document.createElement(n||'div');if(c.length)e.className=c.join(' ')
  if(kids[0]&&typeof kids[0]=='object'&&!kids[0].nodeType&&!Array.isArray(kids[0]))for(const[k,v]of Object.entries(kids.shift())){if(v==null||v===false)continue;if(k.startsWith('on'))e[k]=v;else if(k=='style')e.style.cssText=v;else if(k in e&&!k.startsWith('aria')&&typeof v!='string')e[k]=v;else e.setAttribute(k,v===true?'':v)}
  for(const k of kids.flat(9))if(k!=null&&k!==false)e.append(k);return e}
-async function api(what,body={}){let r;try{r=await(await fetch('/api/'+what,{method:'POST',body:JSON.stringify(body)})).json()}catch{throw Error('Verbatim could not finish that. Try again.')}if(r&&r.error)throw Error(r.error);return r}
+async function api(what,body={}){let r;try{r=await(await fetch('/api/'+what,{method:'POST',body:JSON.stringify(body)})).json()}catch{throw Error('Verbatim could not finish that. Try again.')}if(r&&r.error)throw Object.assign(Error(r.error),{lost:!!r.lost});return r}
 const clock=ms=>{const s=Math.max(0,Math.floor(ms/1000)),p=n=>String(n).padStart(2,'0');return s>=3600?`${Math.floor(s/3600)}:${p(Math.floor(s/60)%60)}:${p(s%60)}`:`${Math.floor(s/60)}:${p(s%60)}`}
 const count=(n,one,many=one+'s')=>`${n} ${n==1?one:many}`
+const away=()=>!!S.local?.using // another laptop does the work
 let S={},people=0,lang='en'
 
 function toast(msg,label,fn){const t=$('#toast');clearTimeout(t.k);t.replaceChildren(h('div',msg,label&&h('button',{onclick(){t.replaceChildren();fn()}},label)));t.k=setTimeout(()=>t.replaceChildren(),label?7000:3200)}
@@ -35,21 +36,28 @@ function lanes(){ // the same picture the timeline draws: two voices taking turn
  let s='';const turns=[[0,15,0],[17,24,1],[26,44,0],[45,49,1],[52,70,1],[72,80,0],[79,86,1],[88,100,0]];let r=7
  for(const[a,b,k]of turns)for(let x=a;x<b;x+=1.05){r=(r*73+41)%101;const H=4+r/101*22;s+=`<rect x="${x}%" y="${34+k*38-H/2}%" width=".55%" height="${H}%" rx="2" fill="var(--s${k})" opacity=".9"/>`}
  const t=document.createElement('template');t.innerHTML=`<svg class="lanes" aria-hidden="true" style="stroke:none">${s}</svg>`;return t.content.firstChild}
-async function home(){leave();S=await api('state');lang=S.settings.language;theme()
+function pageArt(){ // a page with two corrections on it
+ let t='';[[0,62],[1,84],[1,71],[0,48],[1,90],[1,38]].forEach(([k,w],i)=>{const y=12+i*15;t+=`<rect x="9%" y="${y}%" width="1%" height="9%" rx="2" fill="var(--s${k})"/><rect x="13%" y="${y+2}%" width="${w*.8}%" height="5%" rx="3" fill="currentColor" opacity=".3"/>`});
+ t+='<rect x="42%" y="25%" width="14%" height="11%" rx="4" fill="var(--mark)"/><rect x="57%" y="70%" width="18%" height="11%" rx="4" fill="var(--mark)"/>'
+ const e=document.createElement('template');e.innerHTML=`<svg class="lanes" aria-hidden="true" style="stroke:none">${t}</svg>`;return e.content.firstChild}
+async function home(){leave();try{S=await api('state')}catch(e){if(e.lost)return gone();throw e}lang=S.settings.language;theme()
  if(S.models.some(m=>m.required&&m.state!='ready'))return setup()
  const choose=async e=>{e?.stopPropagation();const r=await api('pick').catch(fail);if(r?.path)begin(r.path)}
  const list=S.recent.map(m=>h('.item',h('button.go',{onclick:()=>open(m.id)},h('b.cut',m.name),h('small',`${m.word?'Checked transcript, ':''}${clock(m.ms)}, ${count(m.speakers,'speaker')}`),m.review?[' ',h('span.due',`${m.review} to check`)]:''),
   h('button.bare.icon',{'aria-label':'Delete transcript of '+m.name,title:'Delete transcript',async onclick(){if(await confirmBox('Delete this transcript?',`“${m.name}” and your edits to it will be deleted. The recording itself is not touched.`,'Delete')){await api('delete',{id:m.id}).catch(fail);home()}}},ico('bin'))))
- root.replaceChildren(h('main.home',h('header.bar',h('.brand',h('i',h('b')),'Verbatim'),h('button.bare',{onclick:settings},ico('gear'),'Settings')),
-  h('.desk',h('section.start',h('.zone',{onclick:choose},lanes(),h('h1','Drop a recording or a video'),h('p','You get the words, who said them and when. Nothing leaves this computer.'),h('button.main',{onclick:choose},'Choose a file')),
+ root.replaceChildren(h('main.home',h('header.bar',h('.brand',h('i',h('b')),'Verbatim'),h('button.bare.lanb',{onclick:lanBox},ico('two'),away()?S.local.server:S.local.sharing?'Shared':'Two laptops'),h('button.bare',{onclick:pedalBox},ico('foot'),'Foot pedal'),h('button.bare',{onclick:settings},ico('gear'),'Settings')),
+  h('.desk',h('section.start',h('.pair',
+    h('.zone.first',{onclick:()=>proofBox()},pageArt(),h('h1','Check a transcript'),h('p','Give the transcript and its recording. Mistakes are corrected, and you get a Word file.'),h('button.main',{onclick(e){e.stopPropagation();proofBox()}},'Check a transcript')),
+    h('.zone',{onclick:choose},lanes(),h('h1','Write a new one'),h('p','From a recording or a video: the words, who said them and when.'),h('button.line',{onclick:choose},'Choose a recording'))),
+   h('p.soft.note',away()?`Drop a file anywhere. The work is done by ${S.local.server}. Nothing leaves your two laptops.`:'Drop a file anywhere. Nothing leaves this computer.'),
    h('.ask',h('div',h('.lab','How many people speak?'),seg([[0,'Not sure'],...[1,2,3,4,5,6].map(n=>[n,n])],people,v=>people=v,'How many people speak?')),
     h('div',h('label',{for:'lang'},'Language'),h('select#lang'.replace('#lang',''),{id:'lang',onchange(){lang=S.settings.language=this.value;api('settings',S.settings)}},LANGS.map(([v,t])=>h('option',{value:v,selected:v==lang},t))))),
-   h('.second',h('div',h('b','Already have a transcript?'),h('small','Check it against the recording and save it as a Word file.')),h('button.line',{onclick:()=>proofBox()},'Check a transcript')),h('.later')),
+   h('.later')),
    h('section.past',h('h2','Your transcripts'),h('.list',list.length?list:h('p.soft',{style:'padding:0 12px'},'Finished transcripts are kept here. To see how it works first, ',h('button',{style:'all:unset;cursor:pointer;text-decoration:underline;color:var(--ink)',onclick:()=>begin(null)},'try the practice conversation'),'.'))))));later()}
 // Optional files may still be on their way after the first page opens.
 function later(){clearInterval(watch);const draw=()=>{const b=$('.home .later');if(!b)return clearInterval(watch);const f=S.fetch;fill(b,f.running||f.problem?h('.hint',h('b',f.running?'Getting the optional files':'The optional files are not complete'),fetchBar(draw)):null);if(!f.running&&!f.problem)clearInterval(watch)};draw();if(S.fetch.running||S.fetch.problem)watchFiles(draw)}
-async function begin(path,again){try{const r=path?await api('start',{path,speakers:people,language:lang,again}):await api('sample')
-  if(r.open)return open(r.open);if(r.setup)return setup();working()}catch(e){fail(e,'This recording could not be started')}}
+async function begin(path,again,of){try{const r=path||of?await sent(api('start',{path:path||undefined,of,speakers:people,language:lang,again})):await api('sample')
+  if(r.open)return open(r.open);if(r.setup)return setup();working()}catch(e){if(e.message!='stopped')fail(e,'This recording could not be started')}}
 window.dragging=on=>{$('#drop').hidden=!on||!!$('.work,dialog')}
 window.dropped=p=>{$('#drop').hidden=true;if($('.work')||!p.length)return;if($('dialog'))return;save.now();const text=p.find(x=>/\.(docx?|txt)$/i.test(x));if(text)return proofBox({word:text,path:p.find(x=>x!=text)});begin(p[0]);if(p.length>1)toast('One recording at a time. Starting with the first.')}
 
@@ -68,15 +76,16 @@ function watchFiles(redraw){clearInterval(watch);watch=setInterval(async()=>{con
  if(s.models.some(m=>m.state=='found')&&!s.fetch.running&&!watch.busy){watch.busy=1;api('collect').finally(()=>watch.busy=0)}
  const k=x=>JSON.stringify([x.models,x.gpu,!!x.deep_blocked,x.fetch]);if(k(s)!=k(S)){S=s;redraw()}},1000)}
 function setup(){const draw=()=>{const go=!missing(true).length
-  root.replaceChildren(h('main.setup',h('div',h('h1',go&&!missing().length?'Ready':'Getting the speech files'),h('p.soft',{style:'max-width:60ch'},'Verbatim needs these files once. After that it works without the internet, and your recordings never leave this computer.'),h('.slot'),S.models.map(fileRow),h('.end',{style:'display:flex;justify-content:flex-end;align-items:center;gap:14px;margin-top:22px'},go&&missing().length?h('span.soft','The optional files carry on in the background.'):null,h('button.main',{disabled:!go,onclick(){clearInterval(watch);home()}},'Start')))));const b=fetchBar(draw);if(b)$('.slot').replaceWith(b)}
+  root.replaceChildren(h('main.setup',h('div',h('h1',go&&!missing().length?'Ready':'Getting the speech files'),h('p.soft',{style:'max-width:60ch'},'Verbatim needs these files once. After that it works without the internet, and your recordings never leave this computer.'),h('.slot'),away()?null:h('p.soft.alt','Will another laptop do the work? Then this one needs none of these files. ',h('button.link',{async onclick(){if(S.fetch.running)await api('fetch-stop').catch(()=>{});lanBox('use')}},'Use another laptop')),S.models.map(fileRow),h('.end',{style:'display:flex;justify-content:flex-end;align-items:center;gap:14px;margin-top:22px'},go&&missing().length?h('span.soft','The optional files carry on in the background.'):null,h('button.main',{disabled:!go,onclick(){clearInterval(watch);home()}},'Start')))));const b=fetchBar(draw);if(b)$('.slot').replaceWith(b)}
  draw();watchFiles(draw);if(S.first&&!setup.once&&!S.fetch.running){setup.once=1;api('fetch',{all:true}).catch(fail)}}
 function settings(){const s=S.settings,put=()=>api('settings',s).catch(fail);const d=box('',h('div'))
- const draw=()=>{const y=d.scrollTop;fill(d,h('h2','Settings'),
+ const draw=()=>{const y=d.scrollTop;fill(d,h('h2','Settings'),away()&&h('p',`These are for ${S.local.server}, which does the work.`),
   h('.set',h('div',h('b','Second listen'),h('small','Reads everything twice and marks words that change, and listens again where a voice was heard but nothing was written. Takes longer.')),h('input',{type:'checkbox','aria-label':'Second listen',checked:s.check,onchange(){s.check=this.checked;put()}})),
   h('.set'+(S.deep_blocked?'.off':''),h('div',h('b','Deep check for people talking at once'),h('small',S.deep_blocked||'Runs after each transcript and listens again where voices overlap. On the processor this can take longer than the recording itself.')),(g=>{if(S.deep_blocked)$$('button',g).slice(1).forEach(b=>b.disabled=true);return g})(seg([['off','Off'],['overlaps','Overlaps only'],['all','Whole recording']],s.deep,v=>{s.deep=v;put()},'Deep check'))),
   S.deep_gpu_here&&h('label.set'+(S.deep_blocked||s.deep=='off'?'.off':''),h('div',h('b','Run the deep check on the graphics card'),h('small','Much faster. Needs a separate card with 3 GB free. If the card is full or fails, the processor carries on.')),h('input',{type:'checkbox',checked:s.deep_gpu,onchange(){s.deep_gpu=this.checked;put()}})),
-  h('.set',h('div',h('b','Use the graphics card'),h('small',S.gpu=='ready'?'Faster, with a separate card such as NVIDIA. Turn it off if transcribing fails.':S.gpu=='found'?'The package is in Downloads, ready to install.':'Optional, for speed. On the page that opens, pick the file with “vulkan” and “win_amd64.whl” in its name.')),S.gpu=='ready'?h('input',{type:'checkbox','aria-label':'Use the graphics card',checked:s.gpu,onchange(){s.gpu=this.checked;put()}}):S.gpu=='found'?h('button.line',{async onclick(){this.disabled=true;try{S=await api('install-gpu');draw();toast('Graphics card engine installed')}catch(e){fail(e);this.disabled=false}}},'Install'):h('button.line',{onclick:()=>api('get-model',{id:'gpu'})},'Open page')),
+  h('.set',h('div',h('b','Use the graphics card'),h('small',S.gpu=='ready'?'Faster, with a separate card such as NVIDIA. Turn it off if transcribing fails.':S.gpu=='found'?'The package is in Downloads, ready to install.':'Optional, for speed. On the page that opens, pick the file with “vulkan” and “win_amd64.whl” in its name.')),S.gpu=='ready'?h('input',{type:'checkbox','aria-label':'Use the graphics card',checked:s.gpu,onchange(){s.gpu=this.checked;put()}}):away()?h('span.soft','Set this up there'):S.gpu=='found'?h('button.line',{async onclick(){this.disabled=true;try{S=await api('install-gpu');draw();toast('Graphics card engine installed')}catch(e){fail(e);this.disabled=false}}},'Install'):h('button.line',{onclick:()=>api('get-model',{id:'gpu'})},'Open page')),
   h('label.set',h('div',h('b','UK spelling'),h('small','Colour, centre, realise. Names keep their spelling.')),h('input',{type:'checkbox',checked:s.uk,onchange(){s.uk=this.checked;put()}})),
+  h('.set',h('div',h('b','Foot pedal'),h('small',pedals().play?'Set up on this laptop.':'Play, rewind and forward with your foot.')),h('button.line',{onclick(){d.close();pedalBox()}},'Set up')),
   h('.set',h('div',h('b','Appearance')),seg([['system','Match Windows'],['light','Light'],['dark','Dark']],s.theme,v=>{s.theme=v;put();theme()},'Appearance')),
   h('h2',{style:'margin-top:22px;font-size:18px'},'Speech files'),fetchBar(draw),
   ...S.models.map(fileRow),
@@ -110,10 +119,16 @@ const nameOf=i=>D.speakers[i]?.name||'Unknown'
 function leave(){fixes.on=null;clearInterval(deep.k);film.close();$('.pill')?.remove();$('#toast').replaceChildren();clearInterval(poll);clearInterval(watch);save.now();audio.pause();audio.removeAttribute('src');audio.load();D=V.doc=null;V.draw=null;closeMenu()}
 async function open(id,fresh){try{leave();S=await api('state');const d=await api('open',{id});D=V.doc=d;undo=[];redo=[];peaks=null;focusRow=stopAt=wanted=null;cur=curW=-1;number();draw();deep.watch()
   if(fresh&&d.notes.length)toast(d.notes[0].split('\n')[0])
-  const s=await api('sound',{id});if(D!=d)return;peaks=s.peaks;if(s.video)film.open(id);audio.src='/sound/'+id;$('.play').disabled=false;V.draw();if(D.fresh&&nameless())whoIs();if(wanted){const[a,b]=wanted;wanted=null;playFrom(a);stopAt=b??null}
- }catch(e){if(D){$$('.ctl button').forEach(b=>b.disabled=true);fail(e,'The recording cannot be played')}else{await home();fail(e)}}}
-const save=()=>{clearTimeout(save.t);const d=D;save.p=d;mark('Saving…');save.t=setTimeout(()=>save.now(),500)}
-save.now=()=>{clearTimeout(save.t);const d=save.p;save.p=null;if(!d)return Promise.resolve();return api('save',{doc:d}).then(()=>mark('Saved'),e=>{mark('Not saved');fail(e,'Your changes are not saved')})}
+  const s=await ready(id);if(D!=d)return;peaks=s.peaks;if(s.video)film.open(id);audio.src='/sound/'+id;$('.play').disabled=false;V.draw();if(D.fresh&&nameless())whoIs();if(wanted){const[a,b]=wanted;wanted=null;playFrom(a);stopAt=b??null}
+ }catch(e){if(D){$$('.ctl button').forEach(b=>b.disabled=true);fail(e,'The recording cannot be played')}else{await home();if(!e.lost)fail(e)}}}
+// A long recording needs a moment the first time. Say so, with how far it is.
+async function ready(id){let on=true;const d=D,say=async()=>{if(!on||D!=d)return;const q=await api('sound-progress',{id}).catch(()=>null),c=$('.clock');if(!on||D!=d)return;if(q?.on&&c){c.classList.add('wait');c.textContent=q.mine?`Getting the sound ready… ${Math.round(q.p*100)}%`:'Waiting for another recording…'}setTimeout(say,400)};setTimeout(say,250)
+ try{return await api('sound',{id})}finally{on=false;const c=$('.clock');if(c&&D==d){c.classList.remove('wait');c.textContent=`${clock(0)} / ${clock(D.ms)}`}}}
+// Every changed transcript waits here until it is really saved, also when the cable is out for a while.
+const save=()=>{clearTimeout(save.t);save.q.set(D.id,D);mark('Saving…');save.t=setTimeout(()=>save.now(),500)}
+save.q=new Map
+save.now=async()=>{clearTimeout(save.t);if(save.on)await save.on.catch(()=>{});for(const[id,d]of[...save.q]){save.q.delete(id);save.on=api('save',{doc:d});try{await save.on;if(!save.q.size)mark('Saved')}catch(e){if(!save.q.has(id)&&e.lost)save.q.set(id,d);mark('Not saved');if(e.lost){clearTimeout(save.t);save.t=setTimeout(()=>save.now(),2500);if(!save.told){save.told=true;toast('The other laptop does not answer. Your changes are kept here and saved when it is back.')}return}fail(e,'Your changes are not saved')}finally{save.on=null}}if(!save.q.size){if(save.told)toast('Connected again. Everything is saved.');save.told=false}}
+addEventListener('beforeunload',e=>{if(save.q.size)e.preventDefault()})
 addEventListener('pagehide',()=>save.now())
 const mark=t=>{const e=$('.saved');if(e)e.textContent=t}
 const snap=()=>JSON.stringify({speakers:D.speakers,rows:D.rows,name:D.name})
@@ -126,7 +141,7 @@ function draw(keep){const y=keep&&$('.sheet')?.scrollTop
   root.replaceChildren(h('main.review',h('header.top',h('button.bare',{onclick:home},ico('back'),'All transcripts'),h('input.title',{type:'text','aria-label':'Transcript name',value:D.name,spellcheck:'false',onchange(){const v=this.value.trim();if(v)change(()=>D.name=v);else this.value=D.name}}),h('span.soft.saved',{style:'font-size:14px;margin:0 6px'},'Saved'),
     h('button.bare.icon.un',{'aria-label':'Undo',title:'Undo (Ctrl+Z)',onclick:()=>step(undo,redo)},ico('undo')),h('button.bare.icon.re',{'aria-label':'Redo',title:'Redo (Ctrl+Y)',onclick:()=>step(redo,undo)},ico('redo')),h('button.bare.icon',{'aria-label':'Find and replace',title:'Find and replace (Ctrl+F)',onclick:find},ico('find')),h('button.bare.icon',{'aria-label':'More',title:'More',onclick(){moreMenu(this)}},ico('more')),D.word?h('button.main',{onclick:saveWord},'Save Word file'):h('button.main',{onclick(){exportMenu(this)}},'Export',ico('down'))),
    h('.mid',h('.sheet',h('.rows')),h('aside.col',h('.film',{hidden:true}),h('.hint.deep',{hidden:true,role:'status'}),h('.side'))),
-   h('footer.player',h('.ctl',h('button.bare.icon',{'aria-label':'Back 3 seconds',title:'Back 3 seconds (Alt+Left)',onclick:()=>skip(-3)},ico('b3')),h('button.main.play',{'aria-label':'Play',title:'Play or pause (Ctrl+Space)',disabled:!audio.src,onclick:toggle},ico('play')),h('button.bare.icon',{'aria-label':'Forward 3 seconds',title:'Forward 3 seconds (Alt+Right)',onclick:()=>skip(3)},ico('f3')),h('span.clock.num')),
+   h('footer.player',h('.ctl',h('button.bare.icon.p-back',{'aria-label':'Back 3 seconds',title:'Back 3 seconds (Alt+Left)',onclick:()=>skip(-3)},ico('b3')),h('button.main.play.p-play',{'aria-label':'Play',title:'Play or pause (Ctrl+Space)',disabled:!audio.src,onclick:toggle},ico('play')),h('button.bare.icon.p-fwd',{'aria-label':'Forward 3 seconds',title:'Forward 3 seconds (Alt+Right)',onclick:()=>skip(3)},ico('f3')),h('span.clock.num')),
     h('.ribbon',{role:'slider',tabindex:'0','aria-label':'Position in the recording','aria-valuemin':'0','aria-valuemax':String(Math.round(D.ms/1000))},h('canvas'),h('.tip.num',{hidden:true})),
     h('.right',h('button.bare.boost',{'aria-pressed':String(!!boost.on),title:'Make quiet voices louder while you listen',onclick:boost},ico('ear'),'Boost'),h('label.rate',h('span.soft','Speed '),h('select',{'aria-label':'Playback speed',onchange(){audio.playbackRate=+this.value}},[.5,.75,1,1.25,1.5,2].map(v=>h('option',{value:String(v),selected:v==(audio.playbackRate||1)},v+'×'))))))))
   ribbon()}
@@ -295,7 +310,7 @@ async function proofBox(p={}){S=await api('state');const s=S.settings,base=x=>x.
   h('.set',h('div',h('b','Word template'),h('small',!use?(t.name?`Not used. ${t.name} is remembered.`:plain||!p.word?'None chosen. The result is a plain Word document.':'None chosen. The Word file keeps its own layout.'):t.plan?`${t.name}. Used every time until you change it.`:`${t.name}: show where the transcript goes.`)),h('div.two',t.name?h('button.line',{onclick(){use=!use;draw()}},use?"Don't use":'Use it'):null,h('button.line',{async onclick(){try{const r=await api('template');if(r.cancelled)return;t=r;use=true;S=await api('state');Object.assign(s,S.settings);draw();placeBox(t,x=>{t=x;draw()})}catch(e){fail(e,'This template cannot be used')}}},t.name?'Change':'Choose template'),use&&t.name?h('button.line',{onclick:()=>placeBox(t,x=>{t=x;draw()})},t.plan?'See result':'Show where'):null)),
   h('label.set',h('div',h('b','Keep every “um” and repeated word'),h('small','Turn off for a cleaned-up transcript.')),h('input',{type:'checkbox',checked:s.strict,onchange(){s.strict=this.checked;put()}})),
   h('label.set',h('div',h('b','UK spelling'),h('small','Colour, centre, realise.')),h('input',{type:'checkbox',checked:s.uk,onchange(){s.uk=this.checked;put()}})),
-  h('.end',h('button.bare',{onclick:()=>d.close()},'Cancel'),h('button.main',{disabled:!ready(),async onclick(){this.disabled=true;try{const q={word:p.word,text:paste?p.text:'',id:p.id,path:p.path,language:lang,speakers:people,template:use};let r=await api('proof',q);if(r.open&&!await confirmBox('You checked this before','Open that check again, or start a new one? A new one replaces it.','Start again')){d.close();return open(r.open)}if(r.open)r=await api('proof',{...q,again:true});d.close();if(r.setup)return setup();leave();working()}catch(e){fail(e,'The check could not start');this.disabled=false}}},'Start')))};draw()}
+  h('.end',h('button.bare',{onclick:()=>d.close()},'Cancel'),h('button.main',{disabled:!ready(),async onclick(){this.disabled=true;try{const q={word:p.word,text:paste?p.text:'',id:p.id,path:p.path,language:lang,speakers:people,template:use};let r=await sent(api('proof',q));if(r.open&&!await confirmBox('You checked this before','Open that check again, or start a new one? A new one replaces it.','Start again')){d.close();return open(r.open)}if(r.open)r=await sent(api('proof',{...q,again:true}));d.close();if(r.setup)return setup();leave();working()}catch(e){if(e.message!='stopped')fail(e,'The check could not start');this.disabled=false}}},'Start')))};draw()}
 // Where in the template does the transcript go, and how will it look?
 function placeBox(t,done){const d=box('',h('div'));let a=null
  const draw=()=>fill(d,h('h2','Your template'),t.plan&&t.result&&a==null?h('div',h('p.soft','This is how a question and an answer will look.'),h('.paper',t.result.map(x=>h('p',x||'\u00a0'))),h('.end',h('button.bare',{onclick(){a=-1;draw()}},'The transcript goes somewhere else'),h('button.main',{onclick:()=>d.close()},'Looks right')))
@@ -337,10 +352,12 @@ function find(){const sh=$('.sheet');if($('.find'))return $('.find input').focus
  const bar=h('.find',{onkeydown(e){if(e.key=='Escape'){bar.remove();e.stopPropagation()}}},q,n,w,h('button.line',{onclick:next},'Next'),h('button.line',{onclick(){run();if(!hits.length)return;const k=hits.length;change(()=>hits.forEach(r=>{r.text=r.text.replace(rx(),()=>w.value).replace(/\s+/g,' ').trim()||INAUDIBLE;retime(r)}));toast('Replaced in '+count(k,'line'),'Undo',()=>step(undo,redo));run()}},'Replace all'),h('button.bare.icon',{'aria-label':'Close find',onclick:()=>bar.remove()},ico('x')))
  sh.prepend(bar);q.focus()}
 
-async function moreMenu(at){if(D.word)return menu(at,[h('button',{onclick(){closeMenu();whoIs()}},'Who is who…'),h('button',{onclick(){closeMenu();newLine()}},'Add an [inaudible] line here',h('span.key','Ctrl I'))])
+// For transcripts made before this was done by itself. Lines already checked are left alone.
+const umButton=()=>h('button',{async onclick(){closeMenu();try{const r=await api('soften',{doc:D});if(!r.n)return toast('There are no full stops after “um” or “uh” to change');const no=new Map(D.rows.map(x=>[x.id,x]));change(()=>{r.rows.forEach(x=>{const o=no.get(x.id);if(o){o.text=x.text;o.words=x.words}})});toast(`Changed ${count(r.n,'full stop')} to a comma`,'Undo',()=>step(undo,redo))}catch(e){fail(e)}}},'Commas after “um” and “uh”')
+async function moreMenu(at){if(D.word)return menu(at,[h('button',{onclick(){closeMenu();whoIs()}},'Who is who…'),umButton(),h('button',{onclick(){closeMenu();newLine()}},'Add an [inaudible] line here',h('span.key','Ctrl I'))])
  S=await api('state');const no=S.deep_blocked,one=D.speakers.length<2,off=!!no||one,why=one?'There is only one speaker.':no
- menu(at,[h('button',{disabled:off,onclick(){closeMenu();deep.start('overlaps')}},'Check where people talk at once'),h('button',{disabled:off,onclick(){closeMenu();deep.start('all')}},'Check the whole recording (slow)'),off&&h('div',{style:'padding:2px 10px 8px;max-width:270px;color:var(--soft);font-size:13.5px'},why),h('hr'),h('button',{onclick(){closeMenu();newLine()}},'Add an [inaudible] line here',h('span.key','Ctrl I')),h('button',{onclick(){closeMenu();proofBox({id:D.id,name:D.name})}},'Check a transcript against this…'),h('button',{onclick(){closeMenu();redo_all()}},'Transcribe again…')])}
-async function redo_all(){const src=D.src,l=D.language;if(!await confirmBox('Transcribe this again?','The words and speakers are worked out from the start. Your edits, speaker names and checks on this transcript are replaced. Export a copy first if you want to keep it.','Transcribe again'))return;await save.now();people=0;lang=l;begin(src,true)}
+ menu(at,[h('button',{disabled:off,onclick(){closeMenu();deep.start('overlaps')}},'Check where people talk at once'),h('button',{disabled:off,onclick(){closeMenu();deep.start('all')}},'Check the whole recording (slow)'),off&&h('div',{style:'padding:2px 10px 8px;max-width:270px;color:var(--soft);font-size:13.5px'},why),h('hr'),h('button',{onclick(){closeMenu();newLine()}},'Add an [inaudible] line here',h('span.key','Ctrl I')),umButton(),h('button',{onclick(){closeMenu();proofBox({id:D.id,name:D.name})}},'Check a transcript against this…'),h('button',{onclick(){closeMenu();redo_all()}},'Transcribe again…')])}
+async function redo_all(){const of=D.id,l=D.language;if(!await confirmBox('Transcribe this again?','The words and speakers are worked out from the start. Your edits, speaker names and checks on this transcript are replaced. Export a copy first if you want to keep it.','Transcribe again'))return;await save.now();people=0;lang=l;begin(null,true,of)}
 function exportMenu(at){const out=async kind=>{const times=$('.menu input').checked;closeMenu();try{const r=await api('export',{doc:D,kind,times});if(r.saved)toast('Saved '+r.saved,'Show file',()=>api('reveal'))}catch(e){fail(e,'The transcript could not be exported')}}
  menu(at,[h('button',{onclick:()=>out('docx')},'Word document'),h('button',{onclick:()=>out('txt')},'Plain text'),h('button',{onclick:()=>out('srt')},'Subtitles for a video'),h('hr'),h('button',{async onclick(){const times=$('.menu input').checked;closeMenu();await navigator.clipboard.writeText(D.rows.map(r=>(times?`[${clock(r.s)}] `:'')+nameOf(r.spk)+': '+r.text).join('\n\n'));toast('Copied')}},'Copy all text'),h('hr'),h('label',h('input',{type:'checkbox',checked:exportMenu.t!==false,onchange(){exportMenu.t=this.checked}}),'Include times')])}
 
@@ -354,7 +371,7 @@ const skip=s=>seek(now()+s*1000)
 audio.onplay=audio.onpause=()=>{const b=$('.play');if(b){b.replaceChildren(ico(audio.paused?'play':'pause'));b.setAttribute('aria-label',audio.paused?'Play':'Pause')}film.sync(true);if(!audio.paused)loop()}
 audio.onseeked=()=>tickUI()
 function loop(){if(audio.paused||!D)return;if(stopAt&&now()>=stopAt){stopAt=null;audio.pause()}tickUI(true);requestAnimationFrame(loop)}
-function tickUI(follow){if(!D||!$('.clock'))return;film.sync();const t=now();$('.clock').textContent=`${clock(t)} / ${clock(D.ms)}`;$('.ribbon').setAttribute('aria-valuenow',Math.round(t/1000));$('.ribbon').setAttribute('aria-valuetext',clock(t));V.draw()
+function tickUI(follow){if(!D||!$('.clock'))return;film.sync();const t=now();if(!$('.clock.wait'))$('.clock').textContent=`${clock(t)} / ${clock(D.ms)}`;$('.ribbon').setAttribute('aria-valuenow',Math.round(t/1000));$('.ribbon').setAttribute('aria-valuetext',clock(t));V.draw()
  let i=-1;for(let a=0,b=D.rows.length-1;a<=b;){const m=a+b>>1;if(D.rows[m].s<=t){i=m;a=m+1}else b=m-1}
  const r=D.rows[i],w=r&&t<=r.e+250?r.words.findLastIndex(w=>w.s<=t+40):-1,far=from();if(far!=ahead.at){ahead.at=far;ahead()}if(i==cur&&w==curW)return
  $('.now',root)?.classList.remove('now');const e=r&&els.get(r.id),x=e&&$('.text',e);if(w>=0&&!x.dirty)x.children[w]?.classList.add('now')
@@ -377,6 +394,79 @@ function ribbon(){const el=$('.ribbon'),cv=$('canvas',el),tip=$('.tip',el);let b
  el.onpointerleave=()=>tip.hidden=true;el.onkeydown=e=>{if(e.key=='ArrowLeft'||e.key=='ArrowRight'){e.preventDefault();if(!e.altKey)skip(e.key=='ArrowLeft'?-3:3)}}
  new ResizeObserver(()=>V.draw?.()).observe(el)}
 
+/* ---------- Foot pedal ---------- */
+// A pedal says only "button 2 is down". Which button does what is set by pressing each one once.
+const PEDALS=[['back','Rewind','b3'],['play','Play','play'],['fwd','Forward','f3']]
+const pedals=()=>({step:3,hold:true,rest:1,...(S.local?.pedals||{})})
+window.pedal=(id,down)=>{if(pedal.box)return pedal.box(id,down);const p=pedals(),k=PEDALS.find(([k])=>p[k]==id)?.[0]
+ if(!k){if(down&&!p.play&&!pedal.told){pedal.told=true;toast('That is a foot pedal. Tell Verbatim what it should do.','Set up',pedalBox)}return}
+ $$('.p-'+k).forEach(b=>b.classList.toggle('foot',down));if(k!='play')clearInterval(pedal.k)
+ if(!D||!audio.src)return
+ if(k=='play'){if(p.hold){if(down){stopAt=null;audio.play()}else{audio.pause();if(p.rest)skip(-p.rest)}}else if(down){const was=!audio.paused;toggle();if(was&&p.rest)skip(-p.rest)}}
+ else if(down){const go=()=>skip(k=='back'?-p.step:p.step);go();pedal.k=setInterval(go,450)}}
+const pedal=window.pedal
+// Some pedals act as a small keyboard. Keys that also write or move the cursor cannot be told apart from typing.
+const pedalKey=e=>'key:'+(e.ctrlKey?'Ctrl+':'')+(e.altKey?'Alt+':'')+(e.shiftKey?'Shift+':'')+e.code
+const plainKey=e=>!e.ctrlKey&&!e.altKey&&(e.key.length==1||/^(Enter|Tab|Escape|Backspace|Delete|Arrow.*|Home|End|PageUp|PageDown|Shift|CapsLock)$/.test(e.key))
+addEventListener('keydown',e=>{const id=pedalKey(e);if(/^(Control|Alt|Shift|Meta)$/.test(e.key))return
+ if(pedal.box){if(plainKey(e)){if(!e.repeat&&!/^(Enter|Tab|Escape| |Arrow.*)$/.test(e.key))pedal.box(id,true,e.key);return}e.preventDefault();e.stopPropagation();if(!e.repeat){pedal.keys.set(e.code,id);pedal.box(id,true)}return}
+ const p=pedals();if(PEDALS.some(([k])=>p[k]==id)){e.preventDefault();e.stopPropagation();if(!e.repeat){pedal.keys.set(e.code,id);pedal(id,true)}}},true)
+addEventListener('keyup',e=>{const id=pedal.keys.get(e.code);if(id){pedal.keys.delete(e.code);e.preventDefault();pedal(id,false)}},true)
+pedal.keys=new Map
+function pedalBox(){audio.pause();const p=pedals(),down=new Set;let want=p.play?null:'back',say=p.play?'Press a pedal to try it.':'',bad=false
+ const put=()=>{S.local.pedals=p;return api('pedals',p).catch(fail)},title=k=>PEDALS.find(x=>x[0]==k)[1]
+ const d=box('.feet',h('h2','Foot pedal'),h('p','Press each pedal once to say what it does.'),h('.pads'),h('p.say',{role:'status'}),h('.opts'),h('.end',h('button.bare',{onclick(){for(const[k]of PEDALS)delete p[k];put();want='back';say='';bad=false;draw()}},'Start again'),h('button.main',{onclick:()=>d.close()},'Done')))
+ const draw=()=>{fill($('.pads',d),PEDALS.map(([k,t,i])=>h('button.pad'+(want==k?'.want':'')+(down.has(k)?'.down':''),{'aria-label':`${t}: ${p[k]?'set':'not set'}. Press to change.`,onclick(){want=k;say='';bad=false;draw()}},ico(i),h('b',t),h('small',down.has(k)?'Pressed':want==k?'Press it now':p[k]?'Ready':'Not set'))))
+  const e=$('.say',d);e.textContent=say||(want?`Press the pedal for ${title(want)}.`:'');e.classList.toggle('bad',bad)
+  fill($('.opts',d),h('.set',h('div',h('b','Play pedal')),seg([[true,'Plays while held'],[false,'Press to start, press to stop']],p.hold,v=>{p.hold=v;put()},'Play pedal')),
+   h('.set',h('div',h('b','Rewind and forward jump'),h('small','Keep the pedal down to go on jumping.')),seg([1,2,3,5,10].map(n=>[n,n+' s']),p.step,v=>{p.step=v;put()},'Jump')),
+   h('.set',h('div',h('b','Go back a little after stopping'),h('small','So that you hear the last words again.')),seg([[0,'Off'],[1,'1 s'],[2,'2 s'],[3,'3 s']],p.rest,v=>{p.rest=v;put()},'Go back after stopping')))}
+ pedal.box=(id,on,typed)=>{bad=false
+  if(typed){if(want){bad=true;say=`That typed “${typed}”. If it was the pedal: it acts like a normal key, so typing would set it off too. Give the pedal another key, such as F9, with the program that came with it.`;draw()}return}
+  let k=PEDALS.find(([k])=>p[k]==id)?.[0]
+  if(on&&want){const was=want;for(const[x]of PEDALS)if(p[x]==id&&x!=want)delete p[x];p[want]=id;k=want;put();want=PEDALS.map(x=>x[0]).find(x=>!p[x])||null;say=want?`${title(was)} is set. Now press the pedal for ${title(want)}.`:`${title(was)} is set. Press any pedal to try it.`}
+  else if(on)say=k?`That is ${title(k)}.`:'That pedal has no job yet. Choose Rewind, Play or Forward above, then press it again.'
+  if(k){on?down.add(k):down.delete(k)}draw()}
+ const t=setTimeout(()=>{if(want=='back'&&!say){say='Nothing yet? Unplug the pedal, plug it in again, and close other programs that use it, such as Express Scribe.';draw()}},15000)
+ d.addEventListener('close',()=>{pedal.box=null;clearTimeout(t);const o=$('.home');if(o&&D==null)home()});draw()}
+
+/* ---------- Two laptops ---------- */
+const perSec=b=>`${Math.round(b/1e6)} MB per second`
+// While a file goes to the other laptop: how far, how fast, and a way to stop.
+async function sent(job){if(!away())return job;let d,on=true;const look=async()=>{if(!on)return;const q=await api('link-sending').catch(()=>null);if(!on)return
+  if(q?.on&&q.total>3e7){if(!d){d=box('.small',h('h2',`Sending to ${S.local.server}`),h('p.cut.n'),h('i.meter'),h('p.num.w'),h('.end',h('button.line',{onclick(){this.disabled=true;api('link-stop')}},'Stop')));d.oncancel=e=>e.preventDefault();d.onclick=null}
+   $('.n',d).textContent=q.name;$('.meter',d).style.setProperty('--p',q.done/q.total*100+'%');$('.w',d).textContent=`${gb(q.done)} of ${gb(q.total)}${q.speed?`, ${perSec(q.speed)}, ${deep.left((q.total-q.done)/q.speed)}`:''}`}
+  else if(d){d.close();d=null}setTimeout(look,300)};setTimeout(look,300)
+ try{return await job}finally{on=false;d?.close()}}
+// The other laptop is off, asleep or unplugged. Keep trying.
+async function gone(){leave();S.local=await api('link').catch(()=>S.local||{});theme();const n=S.local.server||'the other laptop'
+ root.replaceChildren(h('main.setup.gone',h('div',h('h1',`Looking for ${n}`),h('ul',h('li','Is it switched on, with the lid open?'),h('li','Is Verbatim open on it?'),h('li','Is the cable in both laptops?')),h('p.soft','This page goes away by itself once it answers.'),h('.end.row2',h('button.line',{async onclick(){await api('link-use',{on:false});home()}},'Work on this laptop instead'),h('button.main',{onclick:()=>home()},'Try now')))))
+ const t=setInterval(async()=>{if(!$('.gone'))return clearInterval(t);try{await api('job');clearInterval(t);if($('.gone')&&!$('dialog'))home()}catch{}},2500)}
+async function lanBox(at){let l=await api('link').catch(fail);if(!l)return;let page=at=='use'?'use':l.using?'using':l.sharing||l.share?'share':'pick',found=null,pick=null,hand=false,busy=false
+ const d=box('.lan',h('div')),draw=()=>fill(d,({pick:start,share:shared,use:search,using:inUse})[page]())
+ const work=async f=>{if(busy)return;busy=true;draw();try{await f()}catch(e){fail(e)}busy=false;if(d.isConnected)draw()}
+ const start=()=>[h('h2','Two laptops'),h('p','One laptop can do the heavy work while the other is used, with its own foot pedal and files. Connect them with a network cable, or use the same Wi-Fi. Everything between them is encrypted.'),
+  h('.roles',h('button.role',{disabled:busy,onclick:()=>{page='use';look();draw()}},h('b','I sit at this laptop'),h('span','The other one does the work.')),h('button.role',{disabled:busy,onclick:()=>work(async()=>{l=await api('link-share',{on:true});page='share'})},h('b','This laptop does the work'),h('span',busy?'Waiting for Windows…':'Windows asks once whether to let the other laptop in. Choose Yes.'))),
+  h('.end',h('button.main',{onclick:()=>d.close()},'Close'))]
+ const shared=()=>[h('h2',`${l.name} does the work`),l.sharing?[h('p','On the other laptop, open Verbatim, choose Two laptops, then “I sit at this laptop”. It asks for this code:'),h('p.code.num',{'aria-label':'Code '+(l.code||'')},l.code?l.code.slice(0,3)+' '+l.code.slice(3):'… …'),h('p',`Keep Verbatim open and the lid up here. ${l.addresses?.length?'Address, if it is asked for: '+l.addresses.join(' or '):'No network yet. Plug in the cable.'}`)]:h('p',l.problem||'Sharing is not running.'),
+  l.guests.map(g=>h('.set',h('div',h('b',g.name),h('small',g.on?'Connected':'Not connected now')),h('button.line',{onclick:()=>work(async()=>{l=await api('link-forget',{id:g.id})})},'Remove'))),
+  h('.end',h('button.line',{disabled:busy,onclick:()=>work(async()=>{l=await api('link-share',{on:false});page='pick'})},'Stop sharing'),l.sharing?null:h('button.line',{disabled:busy,onclick:()=>work(async()=>{l=await api('link-share',{on:true})})},'Try again'),h('button.main',{onclick:()=>d.close()},'Close'))]
+ const look=()=>{found=null;api('link-find').then(r=>{found=r;if(r.length==1&&!pick)pick=r[0];if(d.isConnected&&page=='use'){draw();$('.codein',d)?.focus()}}).catch(fail)}
+ const pair=()=>{const a=pick?.addr||$('.addr',d)?.value,c=$('.codein',d).value;return work(async()=>{l=await api('link-pair',{addr:a,code:c});d.close();await home();toast(`Connected to ${l.server}`)})}
+ const search=()=>[h('h2','Use another laptop'),l.server&&h('.set',h('div',h('b',l.server),h('small','Connected before, no code needed.')),h('button.main',{onclick:()=>work(async()=>{await api('link-use',{on:true});d.close();home()})},'Use it')),
+  found==null&&!hand?h('p.soft','Looking on the network…'):!found?.length&&!hand?h('p','None found. On the other laptop, open Verbatim, choose Two laptops, then “This laptop does the work”.'):null,
+  !hand&&found?.length?h('.roles',found.map(f=>h('button.role'+(pick?.addr==f.addr?'.on':''),{'aria-pressed':String(pick?.addr==f.addr),onclick(){pick=f;draw();$('.codein',d).focus()}},h('b',f.name),h('span.num',f.addr)))):null,
+  pick||hand?h('form.codes',{onsubmit(e){e.preventDefault();pair()}},hand?h('label','Its address',h('input.addr',{type:'text',placeholder:'192.168.1.20'})):null,h('label','The code it shows',h('input.codein.num',{type:'text',inputmode:'numeric',autocomplete:'off',maxlength:'7',placeholder:'000 000'})),h('button.main',{disabled:busy},busy?'Connecting…':'Connect')):null,
+  h('.end',h('button.bare',{onclick(){hand=!hand;pick=null;draw()}},hand?'Search instead':'Type its address'),h('button.line',{onclick(){pick=null;hand=false;look();draw()}},'Search again'),h('button.bare',{onclick:()=>d.close()},'Cancel'))]
+ const inUse=()=>[h('h2',`${l.server} does the work`),h('p','Your transcripts, templates and settings are on that laptop. Word files you save go on this one. The foot pedal works here.'),h('.end',h('button.bare',{onclick:()=>work(async()=>{await api('link-forget',{});d.close();home()})},'Forget it'),h('button.line',{onclick:()=>work(async()=>{await api('link-use',{on:false});d.close();home()})},'Work on this laptop instead'),h('button.main',{onclick:()=>d.close()},'Close'))]
+ if(page=='use')look();draw()
+ const t=setInterval(async()=>{if(!d.isConnected)return clearInterval(t);if(page!='share'||busy)return;const n=await api('link',{code:true}).catch(()=>null);if(n&&page=='share'&&!busy){const k=JSON.stringify(l);l=n;if(JSON.stringify(n)!=k)draw()}},1200)
+ if(page=='share'){l=await api('link',{code:true}).catch(()=>l);draw()}
+ d.addEventListener('close',()=>{clearInterval(t);if(page=='share'||page=='pick'){if($('.home'))home()}})}
+
+// The sound comes from the other laptop. If it breaks off, take it up again at the same place.
+audio.addEventListener('error',()=>{if(!D||!away()||!audio.src)return;const d=D,t=audio.currentTime||audio.at||0,src='/sound/'+D.id;clearTimeout(audio.k);audio.k=setTimeout(()=>{if(D!=d)return;audio.at=t;audio.src=src;audio.currentTime=t},2000)})
+
 addEventListener('keydown',e=>{if(e.key=='Escape'&&closeMenu()){menu.back?.focus?.();return}
  if((e.ctrlKey&&(e.key=='r'||e.key=='p'))||e.key=='F5')return e.preventDefault()
  if(!D||$('dialog'))return;const typing=e.target.closest('input,select,[contenteditable]'),k=e.key.toLowerCase()
@@ -388,4 +478,4 @@ addEventListener('keydown',e=>{if(e.key=='Escape'&&closeMenu()){menu.back?.focus
  else if(e.ctrlKey&&k=='f'){e.preventDefault();find()}
  else if(e.ctrlKey&&k=='s'){e.preventDefault();D.word?saveWord():exportMenu($('.top .main'))}
  else if(e.ctrlKey&&!typing&&(k=='z'||k=='y')){e.preventDefault();k=='z'&&!e.shiftKey?step(undo,redo):step(redo,undo)}})
-api('job').then(j=>j.state=='running'?working():home()).catch(e=>{root.textContent=e.message})
+api('link').then(l=>{S.local=l;return api('job')}).then(j=>j.state=='running'?working():home()).catch(e=>{e.lost?gone():root.textContent=e.message})

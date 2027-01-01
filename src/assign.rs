@@ -178,6 +178,46 @@ pub fn label(words: &[Word], turns: &[Turn]) -> Vec<(i32, f32)> {
     picks.iter().enumerate().map(|(j, &i)| (ids[i], score[j][i])).collect()
 }
 
+/// "I was, uh. The car" becomes "I was, uh, the car". The model hears the pause after an um as the
+/// end of the sentence. An um that is the whole reply keeps its full stop. Gives the number changed.
+pub fn soften(rows: &mut [Row]) -> usize {
+    const UMS: &[&str] = &["um", "umm", "uhm", "uh", "uhh", "er", "erm"];
+    const SMALL: &[&str] = &["the", "a", "an", "and", "but", "so", "or", "it", "it's", "that", "that's", "he", "he's", "she", "she's", "we", "we're", "they", "they're", "you", "you're", "there", "there's", "this", "these", "those", "what", "when", "where", "who", "why", "how", "because", "yeah", "yes", "no", "well", "just", "like", "my", "your", "his", "her", "our", "their", "in", "on", "at", "to", "for", "from", "with", "of", "if", "is", "was", "were", "are", "do", "did", "does", "then", "not", "maybe", "some", "one", "okay", "right", "actually", "basically", "probably", "can", "could", "would", "should", "will", "have", "had", "has", "about", "as", "let's", "don't", "didn't"];
+    let low = |t: &str| t.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().replace('\u{2019}', "'");
+    // A word this transcript also writes small is not a name.
+    let seen: std::collections::HashSet<String> = rows.iter().flat_map(|r| r.words.iter()).filter(|w| w.t.chars().find(|c| c.is_alphabetic()).is_some_and(char::is_lowercase)).map(|w| low(&w.t)).collect();
+    let mut n = 0;
+    for i in 0..rows.len() {
+        for k in 0..rows[i].words.len() {
+            let w = &rows[i].words[k];
+            if !w.t.ends_with('.') || w.t.ends_with("..") || !UMS.contains(&low(&w.t).as_str()) {
+                continue;
+            }
+            // The next word of the same person, in this line or the one right after it.
+            let (r, j) = if k + 1 < rows[i].words.len() { (i, k + 1) } else { (i + 1, 0) };
+            let goes_on = rows.get(r).is_some_and(|x| x.spk == rows[i].spk && !x.done && x.words.get(j).is_some_and(|y| y.s - w.e < 4000 && y.t != INAUDIBLE));
+            if !goes_on || rows[i].done {
+                continue;
+            }
+            let t = &mut rows[i].words[k].t;
+            t.pop();
+            t.push(',');
+            let next = low(&rows[r].words[j].t);
+            if SMALL.contains(&next.as_str()) || seen.contains(&next) && next != "i" && !next.starts_with("i'") {
+                let y = &mut rows[r].words[j].t;
+                if let Some((at, c)) = y.char_indices().find(|c| c.1.is_alphabetic()) {
+                    let small: String = c.to_lowercase().collect();
+                    y.replace_range(at..at + c.len_utf8(), &small);
+                }
+                rows[r].text = join(&rows[r].words);
+            }
+            rows[i].text = join(&rows[i].words);
+            n += 1;
+        }
+    }
+    n
+}
+
 pub fn join(words: &[Word]) -> String {
     let mut s = String::new();
     for w in words {
@@ -523,6 +563,21 @@ mod tests {
         assert_eq!(agreement(&mk("Yeah."), &mk("yeah")), 1.0);
         assert!(agreement(&mk("Calm down, Jordan."), &mk("Oh, yeah.")) < 0.1);
         assert!((agreement(&mk("He is lying though."), &mk("He is lying to you")) - 0.6).abs() < 0.01);
+    }
+    #[test]
+    fn an_um_does_not_end_a_sentence() {
+        let row = |spk, t: &str, at: i64| {
+            let words: Vec<Word> = t.split(' ').enumerate().map(|(i, x)| Word { t: x.into(), s: at + i as i64 * 300, e: at + i as i64 * 300 + 250, p: 1.0 }).collect();
+            Row { spk, s: at, e: at + 3000, text: t.into(), words, ..Default::default() }
+        };
+        let go = |rows: &[(i32, &str)]| {
+            let mut v: Vec<Row> = rows.iter().enumerate().map(|(i, r)| row(r.0, r.1, i as i64 * 3000)).collect();
+            soften(&mut v);
+            v.iter().map(|r| r.text.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(go(&[(0, "I was, uh. The car stopped. Um. I saw John.")]), ["I was, uh, the car stopped. Um, I saw John."]);
+        assert_eq!(go(&[(0, "And uh. John went. Uh. Went where?"), (1, "Um."), (0, "Well, er."), (0, "He drove.")]), ["And uh, John went. Uh, went where?", "Um.", "Well, er,", "he drove."]);
+        assert_eq!(go(&[(0, "So um... yes. Mm-hmm. He did. Uh?")]), ["So um... yes. Mm-hmm. He did. Uh?"]);
     }
     #[test]
     fn renumbers_in_order_heard() {
