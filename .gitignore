@@ -1,0 +1,11 @@
+/target
+/engine
+/models
+/Verbatim-Setup.exe
+/log.txt
+*.docx
+*.doc
+*.mp3
+*.mp4
+*.m4a
+/data

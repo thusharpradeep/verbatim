@@ -1,0 +1,152 @@
+//! The Windows window: Edge WebView2 showing the built-in interface. No network pages, ever.
+use crate::app::{App, Shell};
+use crate::media::EXT;
+use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tao::dpi::{LogicalSize, PhysicalSize};
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::platform::windows::{IconExtWindows, WindowExtWindows};
+use tao::window::{Icon, WindowBuilder};
+use wry::http::{header, Request, Response};
+use wry::{DragDropEvent, WebContext, WebViewBuilder};
+
+#[link(name = "user32")]
+extern "system" {
+    fn MessageBoxW(h: *mut c_void, t: *const u16, c: *const u16, f: u32) -> i32;
+    fn FindWindowW(c: *const u16, t: *const u16) -> *mut c_void;
+    fn SetForegroundWindow(h: *mut c_void) -> i32;
+    fn ShowWindow(h: *mut c_void, n: i32) -> i32;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateMutexW(a: *const c_void, o: i32, n: *const u16) -> *mut c_void;
+    fn GetLastError() -> u32;
+    fn SetThreadExecutionState(f: u32) -> u32;
+}
+#[link(name = "shell32")]
+extern "system" {
+    fn ShellExecuteW(h: *mut c_void, op: *const u16, f: *const u16, p: *const u16, d: *const u16, s: i32) -> isize;
+}
+fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain([0]).collect()
+}
+pub fn alert(msg: &str) {
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(msg).as_ptr(), wide("Verbatim").as_ptr(), 0x30) };
+}
+
+struct Owner(isize);
+impl raw_window_handle::HasWindowHandle for Owner {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let h = raw_window_handle::Win32WindowHandle::new(std::num::NonZeroIsize::new(self.0).ok_or(raw_window_handle::HandleError::Unavailable)?);
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(h.into()) })
+    }
+}
+impl raw_window_handle::HasDisplayHandle for Owner {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(raw_window_handle::DisplayHandle::windows())
+    }
+}
+
+struct Win(isize);
+impl Shell for Win {
+    fn pick(&self, word: bool) -> Option<PathBuf> {
+        if word {
+            return rfd::FileDialog::new().set_parent(&Owner(self.0)).set_title("Choose the transcript or template").add_filter("Word or text file", &["docx", "doc", "txt"]).pick_file();
+        }
+        rfd::FileDialog::new().set_parent(&Owner(self.0)).set_title("Choose a recording").add_filter("Audio and video", EXT).add_filter("All files", &["*"]).pick_file()
+    }
+    fn save_as(&self, name: &str, ext: &str) -> Option<PathBuf> {
+        let kind = match ext { "docx" => "Word document", "srt" => "Subtitles", _ => "Plain text" };
+        rfd::FileDialog::new().set_parent(&Owner(self.0)).set_title("Save transcript").set_file_name(name).add_filter(kind, &[ext]).save_file()
+    }
+    fn open_url(&self, url: &str) {
+        let n = std::ptr::null();
+        unsafe { ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), n, n, 1) };
+    }
+    fn reveal(&self, p: &Path) {
+        let args = wide(format!("/select,\"{}\"", p.display()));
+        unsafe { ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide("explorer.exe").as_ptr(), args.as_ptr(), std::ptr::null(), 1) };
+    }
+    fn awake(&self, on: bool) {
+        unsafe { SetThreadExecutionState(if on { 0x8000_0001 } else { 0x8000_0000 }) };
+    }
+}
+
+enum Ui {
+    Js(String),
+}
+
+pub fn run(home: PathBuf, data: PathBuf) {
+    unsafe {
+        CreateMutexW(std::ptr::null(), 1, wide("VerbatimStudio-single").as_ptr());
+        if GetLastError() == 183 {
+            let h = FindWindowW(std::ptr::null(), wide("Verbatim").as_ptr());
+            if !h.is_null() {
+                ShowWindow(h, 9);
+                SetForegroundWindow(h);
+            }
+            return;
+        }
+    }
+    let el = EventLoopBuilder::<Ui>::with_user_event().build();
+    let mut wb = WindowBuilder::new().with_title("Verbatim").with_inner_size(LogicalSize::new(1240.0, 820.0)).with_min_inner_size(LogicalSize::new(860.0, 600.0)).with_visible(false);
+    if let Ok(i) = Icon::from_resource(1, Some(PhysicalSize::new(32, 32))) {
+        wb = wb.with_window_icon(Some(i));
+    }
+    let win = wb.build(&el).expect("window");
+    let app: Arc<App> = App::new(home, data.clone(), Box::new(Win(win.hwnd() as isize)));
+    let mut ctx = WebContext::new(Some(data.join("view")));
+    let (a, tx) = (app.clone(), el.create_proxy());
+    let view = WebViewBuilder::new_with_web_context(&mut ctx)
+        .with_asynchronous_custom_protocol("verbatim".into(), move |_, q: Request<Vec<u8>>, done| {
+            let a = a.clone();
+            std::thread::spawn(move || {
+                let range = q.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(String::from);
+                let r = a.handle(q.method().as_str(), q.uri().path(), range.as_deref(), q.body());
+                let mut b = Response::builder().status(r.status).header(header::CONTENT_TYPE, r.kind).header(header::CACHE_CONTROL, "no-store");
+                for (k, v) in r.headers {
+                    b = b.header(k, v)
+                }
+                done.respond(b.body(r.body).unwrap());
+            });
+        })
+        .with_drag_drop_handler(move |e| {
+            let js = match e {
+                DragDropEvent::Enter { .. } => "window.dragging(true)".to_string(),
+                DragDropEvent::Drop { paths, .. } => format!("window.dropped({})", serde_json::json!(paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>())),
+                DragDropEvent::Leave => "window.dragging(false)".to_string(),
+                _ => return true,
+            };
+            let _ = tx.send_event(Ui::Js(js));
+            true
+        })
+        .with_navigation_handler(|u| u.starts_with("http://verbatim.localhost") || u.starts_with("verbatim://"))
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_devtools(false)
+        .with_url("verbatim://localhost/")
+        .build(&win);
+    let view = match view {
+        Ok(v) => v,
+        Err(e) => {
+            alert(&format!("Verbatim needs Microsoft Edge WebView2, which comes with Windows 11. Install it from Microsoft, then open Verbatim again.\n\n{e}"));
+            return;
+        }
+    };
+    win.set_visible(true);
+    el.run(move |ev, _, flow| {
+        *flow = ControlFlow::Wait;
+        match ev {
+            Event::UserEvent(Ui::Js(s)) => {
+                let _ = view.evaluate_script(&s);
+            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                app.close();
+                *flow = ControlFlow::Exit;
+            }
+            _ => {}
+        }
+    });
+}

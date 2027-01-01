@@ -1,0 +1,154 @@
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index f7ba1fe..f0ed1d7 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -2477,7 +2477,7 @@ static bool ggml_thread_apply_priority(int32_t prio) {
+         // Newer Windows 11 versions aggresively park (offline) CPU cores and often place
+         // all our threads onto the first 4 cores which results in terrible performance with
+         // n_threads > 4
+-        #if _WIN32_WINNT >= 0x0602
++        #if _WIN32_WINNT >= 0x0602 && defined(THREAD_POWER_THROTTLING_CURRENT_VERSION)
+         THREAD_POWER_THROTTLING_STATE t;
+         ZeroMemory(&t, sizeof(t));
+         t.Version     = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+diff --git a/include/whisper.h b/include/whisper.h
+index f4cc6bf..a0a9018 100644
+--- a/include/whisper.h
++++ b/include/whisper.h
+@@ -600,6 +600,9 @@ extern "C" {
+     // Run the entire model: PCM -> log mel spectrogram -> encoder -> decoder -> text
+     // Not thread safe for same context
+     // Uses the specified decoding strategy to obtain the text.
++    // DiCoW: who speaks in every 20 ms, as 4 values: silence, target, non-target, overlap
++    WHISPER_API void whisper_set_stno(struct whisper_context * ctx, const float * mask, int n_frames);
++
+     WHISPER_API int whisper_full(
+                 struct whisper_context * ctx,
+             struct whisper_full_params   params,
+diff --git a/src/whisper.cpp b/src/whisper.cpp
+index 5b6e4b4..64c0ee2 100644
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -604,6 +604,10 @@ struct whisper_hparams {
+ 
+ // audio encoding layer
+ struct whisper_layer_encoder {
++    // DiCoW: encoder.blocks.*.fddt, one column per speaker state
++    struct ggml_tensor * fddt_w;
++    struct ggml_tensor * fddt_b;
++
+     // encoder.blocks.*.attn_ln
+     struct ggml_tensor * attn_ln_0_w;
+     struct ggml_tensor * attn_ln_0_b;
+@@ -725,6 +729,10 @@ struct whisper_model {
+     // encoder.positional_embedding
+     struct ggml_tensor * e_pe;
+ 
++    // DiCoW: encoder.initial_fddt
++    struct ggml_tensor * e_fddt_w;
++    struct ggml_tensor * e_fddt_b;
++
+     // encoder.conv1
+     struct ggml_tensor * e_conv_1_w;
+     struct ggml_tensor * e_conv_1_b;
+@@ -832,6 +840,9 @@ struct vad_time_mapping {
+ };
+ 
+ struct whisper_state {
++    // DiCoW: silence, target, non-target, overlap for every 20 ms of the audio
++    std::vector<float> stno;
++
+     int64_t t_sample_us = 0;
+     int64_t t_encode_us = 0;
+     int64_t t_decode_us = 0;
+@@ -1682,7 +1693,7 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+     const int n_audio_layer = hparams.n_audio_layer;
+     const int n_text_layer  = hparams.n_text_layer;
+ 
+-    const size_t n_tensors = 10 /* input */ + 15 + 15*n_audio_layer + 24*n_text_layer;
++    const size_t n_tensors = 10 /* input */ + 15 + 2 + 17*n_audio_layer + 24*n_text_layer;
+ 
+     std::map<ggml_backend_buffer_type_t, ggml_context *> ctx_map;
+     auto get_ctx = [&](ggml_backend_buffer_type_t buft) -> ggml_context * {
+@@ -1755,6 +1766,21 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+         model.layers_decoder.resize(n_text_layer);
+ 
+         // encoder
++        // DiCoW: the 33 diagonal transforms, stored as [4 states, n_audio_state]
++        auto create_fddt = [&](const std::string & name) {
++            ggml_tensor * meta = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 4, n_audio_state);
++            ggml_backend_buffer_type_t buft = ggml_backend_cpu_buffer_type();
++            ggml_tensor * tensor = ggml_dup_tensor(get_ctx(buft), meta);
++            model.tensors[name] = tensor;
++            return tensor;
++        };
++        model.e_fddt_w = create_fddt("encoder.initial_fddt.weight");
++        model.e_fddt_b = create_fddt("encoder.initial_fddt.bias");
++        for (int i = 0; i < n_audio_layer; ++i) {
++            model.layers_encoder[i].fddt_w = create_fddt("encoder.blocks." + std::to_string(i) + ".fddt.weight");
++            model.layers_encoder[i].fddt_b = create_fddt("encoder.blocks." + std::to_string(i) + ".fddt.bias");
++        }
++
+         model.e_pe = create_tensor(ASR_TENSOR_ENC_POS_EMBD, ASR_SYSTEM_ENCODER, ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n_audio_state, n_audio_ctx));
+ 
+         model.e_conv_1_w = create_tensor(ASR_TENSOR_CONV1_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_3d(ctx, vtype, 3, n_mels, n_audio_state));
+@@ -2086,7 +2112,15 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+     const size_t e_pe_offset = model.e_pe->ne[0]*ggml_element_size(model.e_pe)*n_ctx*iter;
+ 
+     struct ggml_tensor * e_pe = ggml_view_2d(ctx0, model.e_pe, model.e_pe->ne[0], n_ctx, e_pe_stride, e_pe_offset);
+-    cur = ggml_add(ctx0, e_pe, ggml_cont(ctx0, ggml_transpose(ctx0, cur)));
++
++    // DiCoW: h = sum over states of mask * (weight * h + bias), before the positions and before every layer
++    struct ggml_tensor * stno = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 4, n_ctx);
++    ggml_set_name(stno, "stno");
++    ggml_set_input(stno);
++    auto fddt = [&](struct ggml_tensor * h, struct ggml_tensor * w, struct ggml_tensor * b) {
++        return ggml_add(ctx0, ggml_mul(ctx0, h, ggml_mul_mat(ctx0, w, stno)), ggml_mul_mat(ctx0, b, stno));
++    };
++    cur = ggml_add(ctx0, fddt(ggml_cont(ctx0, ggml_transpose(ctx0, cur)), model.e_fddt_w, model.e_fddt_b), e_pe);
+ 
+     // ===================================================================
+ 
+@@ -2098,6 +2132,8 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+     for (int il = 0; il < n_layer; ++il) {
+         const auto & layer = model.layers_encoder[il];
+ 
++        inpL = fddt(inpL, layer.fddt_w, layer.fddt_b);
++
+         // norm
+         {
+             cur = ggml_norm(ctx0, inpL, hparams.eps);
+@@ -2428,6 +2464,22 @@ static bool whisper_encode_internal(
+             return false;
+         }
+ 
++        // DiCoW: the part of the mask that belongs to this window; past the end is silence
++        if (struct ggml_tensor * stno = ggml_graph_get_tensor(gf, "stno")) {
++            const int n = stno->ne[1];
++            const int from = mel_offset/2;
++            std::vector<float> m(4*n, 0.0f);
++            for (int k = 0; k < n; ++k) {
++                const size_t at = 4*(size_t)(from + k);
++                if (at + 4 <= wstate.stno.size()) {
++                    memcpy(&m[4*k], &wstate.stno[at], 4*sizeof(float));
++                } else {
++                    m[4*k] = 1.0f;
++                }
++            }
++            ggml_backend_tensor_set(stno, m.data(), 0, m.size()*sizeof(float));
++        }
++
+         if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
+             return false;
+         }
+@@ -7740,6 +7792,10 @@ int whisper_full_with_state(
+     return 0;
+ }
+ 
++void whisper_set_stno(struct whisper_context * ctx, const float * mask, int n_frames) {
++    ctx->state->stno.assign(mask, mask + 4*(size_t) n_frames);
++}
++
+ int whisper_full(
+         struct whisper_context * ctx,
+     struct whisper_full_params   params,

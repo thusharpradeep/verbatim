@@ -1,0 +1,20 @@
+# Parts by others
+
+| Part | By | Licence |
+|---|---|---|
+| CrispASR 0.8.61 (`engine/*.dll`, `engine/gpu`) | CrispStrobe, with ggml and whisper.cpp | MIT |
+| whisper.cpp 1.8.3 with our changes (`engine/deep.exe`, `engine/deep-gpu.exe`; the changes are in `deep/`) | ggml-org | MIT |
+| ONNX Runtime 1.32.0 | Microsoft | MIT |
+| FFmpeg (`engine/ffmpeg.exe`, "essentials" build by gyan.dev) | the FFmpeg developers | GPL version 3. Source: ffmpeg.org and gyan.dev |
+| Visual C++ runtime, WebView2 loader | Microsoft | Microsoft redistributable terms |
+| Instrument Sans, Source Serif 4 | their authors | SIL Open Font License |
+
+Downloaded by the app, not included:
+
+| Speech file | By | Licence |
+|---|---|---|
+| Cohere Transcribe 2 (converted by cstr) | Cohere | Apache 2.0 |
+| Nemotron 3 Diarization | NVIDIA | OpenMDW 1.1 |
+| Whisper large-v3-turbo | OpenAI | MIT |
+| WeSpeaker ResNet293 | WeSpeaker, trained on VoxCeleb | see its page on huggingface.co |
+| DiCoW v3.3 (converted by Synapsr) | BUT Speech@FIT | CC BY 4.0 |
