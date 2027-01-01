@@ -26,6 +26,9 @@ pub struct Alt {
     /// When to listen.
     pub s: i64,
     pub e: i64,
+    /// The user has decided on it.
+    #[serde(default)]
+    pub done: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]

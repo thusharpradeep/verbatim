@@ -76,6 +76,10 @@ impl Behind {
         !self.id.is_empty() && self.beat.map_or(false, |b| b.elapsed().as_secs() > limit)
     }
 }
+thread_local! {
+    /// Whether this thread does the job, and not just a request such as opening another transcript.
+    static WORKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// DiCoW and its working memory, with some room for everything else.
 const DEEP_MB: u64 = 3500;
 
@@ -87,6 +91,7 @@ pub struct App {
     pub shell: Box<dyn Shell>,
     pub temp: PathBuf,
     sounds: PathBuf,
+    plan: Mutex<Option<(Instant, crate::eta::Plan)>>,
     making: Mutex<()>,
     /// What sound is being made now and how far it is.
     made: Mutex<(String, f32)>,
@@ -147,7 +152,7 @@ impl App {
         let _ = std::fs::create_dir_all(&temp);
         let sounds = data.join("sound");
         let _ = std::fs::create_dir_all(&sounds);
-        let a = Arc::new(App { sounds, making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
+        let a = Arc::new(App { sounds, plan: Default::default(), making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
         a.tidy_sound();
         a.tidy_received();
         a.lan_start();
@@ -254,11 +259,56 @@ impl App {
     fn set(&self, f: impl FnOnce(&mut Job)) {
         f(&mut self.job.lock().unwrap())
     }
+    fn plan(&self, f: impl FnOnce(&mut crate::eta::Plan, f64)) {
+        if let Some((t, p)) = self.plan.lock().unwrap().as_mut() {
+            f(p, t.elapsed().as_secs_f64())
+        }
+    }
+    fn plan_sound(&self, ms: i64) {
+        if WORKS.get() && ms > 0 {
+            self.plan(|p, _| p.sound(ms as f64 / 1000.0));
+        }
+    }
+    /// Which steps are ahead, so that the time they take can be told.
+    fn expect(&self, language: &str, steps: &[&str]) {
+        let gpu = self.store.settings().gpu && self.engine(true).is_file();
+        let steps: Vec<_> = steps.iter().filter(|s| match **s {
+            "check" | "second" => self.models.path("check").is_some(),
+            "voices" => self.models.path("voices").is_some(),
+            _ => true,
+        }).map(|s| (*s, self.rate_key(s, gpu, language))).collect();
+        // The first time, older transcripts tell how fast this computer is.
+        let old = self.store.list().into_iter().filter(|m| !m.word && m.ms > 180_000).take(3).filter_map(|m| self.store.get(&m.id).ok()).find(|d| d.seconds > 5.0);
+        let scale = old.map(|d| d.seconds as f64 / (d.ms as f64 / 1000.0) / crate::eta::Plan::whole());
+        *self.plan.lock().unwrap() = Some((Instant::now(), crate::eta::Plan::new(&steps, self.store.rates(), scale)));
+    }
+    fn rate_key(&self, step: &str, gpu: bool, language: &str) -> String {
+        let how = if gpu { "card" } else { "processor" };
+        match step {
+            "sound" => "sound".into(),
+            "words" => format!("words/{how}/{}{}", if COHERE.contains(&language) { "cohere" } else { "whisper" }, if self.store.settings().check { 2 } else { 1 }),
+            s => format!("{s}/{how}"),
+        }
+    }
+    /// The job with the time each step and all of it still takes.
+    fn job_view(&self) -> Value {
+        let mut v = serde_json::to_value(&*self.job.lock().unwrap()).unwrap();
+        if v["state"] == json!("running") {
+            self.plan(|p, now| {
+                let (steps, left) = p.view(now);
+                v["steps"] = json!(steps.iter().map(|s| json!({"name": s.name, "state": s.state, "secs": s.secs})).collect::<Vec<_>>());
+                v["left"] = json!(left);
+                v["gone"] = json!(now);
+            });
+        }
+        v
+    }
     fn stage(&self, s: &str, p: f32) {
         self.set(|j| {
             j.stage = s.into();
             j.p = p
         });
+        self.plan(|t, now| t.at(now, s, p as f64));
     }
     fn stop(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
@@ -443,10 +493,8 @@ impl App {
 
     /// What this computer is doing right now, for its own screen.
     pub fn now(&self) -> Value {
-        let job = {
-            let j = self.job.lock().unwrap();
-            json!({"n": j.n, "name": j.name, "kind": j.kind, "state": j.state, "stage": j.stage, "p": j.p, "by": j.by})
-        };
+        let mut job = self.job_view();
+        job["text"] = Value::Null;
         let (id, stage, since, done, waiting) = {
             let b = self.behind.lock().unwrap();
             (b.id.clone(), b.stage.clone(), b.since, b.done, b.queue.len())
@@ -462,9 +510,11 @@ impl App {
     /// The same for the icon in the taskbar: nothing, unknown (-1) or a part of 100.
     pub fn bar(&self) -> Option<i64> {
         {
-            let j = self.job.lock().unwrap();
-            if j.state == "running" {
-                return Some(if j.p < 0.0 { -1 } else { (j.p * 100.0) as i64 });
+            let j = self.job_view();
+            if j["state"] == json!("running") {
+                // All of it if that is known, or this step.
+                let p = j["left"].as_f64().zip(j["gone"].as_f64()).map(|(l, g)| g / (g + l).max(1.0)).or(j["p"].as_f64());
+                return Some(p.map_or(-1, |p| if p < 0.0 { -1 } else { (p * 100.0) as i64 }));
             }
         }
         let b = self.behind.lock().unwrap();
@@ -479,15 +529,21 @@ impl App {
         let n = j.n + 1;
         *j = Job { n, id: id.into(), name: name.into(), kind: kind.into(), state: "running".into(), stage: "sound".into(), p: 0.0, by: crate::lan::asking(), ..Default::default() };
         drop(j);
+        *self.plan.lock().unwrap() = None;
         // The main work goes first; the deep check picks up again afterwards.
         self.halt(None, true);
         self.cancelled.store(false, Ordering::SeqCst);
         let a = self.clone();
         std::thread::spawn(move || {
             a.shell.awake(true);
+            WORKS.set(true);
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&a))).unwrap_or(Err("Something unexpected went wrong.".into()));
             a.shell.awake(false);
             *a.child.lock().unwrap() = None;
+            let plan = a.plan.lock().unwrap().take();
+            if let (Ok(()), Some((t, p))) = (&r, plan) {
+                a.store.set_rates(&p.learn(t.elapsed().as_secs_f64()));
+            }
             a.set(|j| match r {
                 Ok(()) => j.state = "done".into(),
                 Err(_) if a.cancelled.load(Ordering::SeqCst) => j.state = "cancelled".into(),
@@ -507,6 +563,7 @@ impl App {
             (self.sound(id, "m4a").is_file() && self.sound(id, "wav").is_file()).then(|| v["ms"].as_i64())?
         };
         if let Some(ms) = ready() {
+            self.plan_sound(ms);
             return Ok(ms);
         }
         // One at a time: whoever asks second waits, and then finds it done.
@@ -519,6 +576,7 @@ impl App {
         }
         let ff = self.tool("ffmpeg");
         let info = media::probe(&ff, src)?;
+        self.plan_sound(info.ms);
         let (wav, listen) = (self.sound(id, "wav.part"), self.sound(id, "m4a.part"));
         *self.made.lock().unwrap() = (id.into(), 0.0);
         let r = media::extract(&ff, src, &wav, &listen, &info, |c| {
@@ -527,7 +585,14 @@ impl App {
             c
         }, |p| {
             *self.made.lock().unwrap() = (id.into(), p);
-            self.set(|j| if j.stage == "sound" { j.p = p })
+            let mut on = false;
+            self.set(|j| if WORKS.get() && j.stage == "sound" {
+                j.p = p;
+                on = j.state == "running"
+            });
+            if on {
+                self.plan(|t, now| t.at(now, "sound", p as f64));
+            }
         }).and_then(|_| self.check());
         self.made.lock().unwrap().0.clear();
         if let Err(e) = r {
@@ -618,6 +683,7 @@ impl App {
         for g in if gpu { vec![true, false] } else { vec![false] } {
             t.gpu = g;
             t.engine = self.engine(g);
+            self.plan(|p, _| ["words", "speakers", "check", "voices"].iter().for_each(|s| p.key(s, self.rate_key(s, g, language))));
             match self.run_worker(id, &t) {
                 Ok(()) => {
                     let mut o: Outcome = std::fs::read(&t.out).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The finished transcript could not be read")?;
@@ -720,7 +786,10 @@ impl App {
         let language = b["language"].as_str().unwrap_or("en").to_string();
         let speakers = b["speakers"].as_u64().unwrap_or(0).min(30) as usize;
         let (i, n) = (id.clone(), name.clone());
-        self.launch(&id, &name, "transcribe", move |a| a.transcribe(i, &src, n, language, speakers).map(|_| ()))
+        self.launch(&id, &name, "transcribe", move |a| {
+            a.expect(&language, &["sound", "words", "speakers", "check", "voices"]);
+            a.transcribe(i, &src, n, language, speakers).map(|_| ())
+        })
     }
 
     fn transcribe(self: &Arc<Self>, i: String, src: &Path, n: String, language: String, speakers: usize) -> R<Doc> {
@@ -779,6 +848,7 @@ impl App {
         let speakers = b["speakers"].as_u64().unwrap_or(0).min(30) as usize;
         let (p, n, is_pasted) = (pid.clone(), name.clone(), pasted.is_some());
         self.launch(&pid, &name, "proof", move |a| {
+            a.expect(&language, if a.store.has(&id) { &["sound", "match", "second"] } else { &["sound", "words", "speakers", "check", "voices", "match", "second"] });
             let mut heard = if a.store.has(&id) { a.store.get(&id)? } else {
                 let title = src.file_stem().and_then(|s| s.to_str()).unwrap_or("Recording").to_string();
                 a.transcribe(id.clone(), &src, title, language, speakers)?
@@ -823,10 +893,13 @@ impl App {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let mut t = Task { wav: self.sound(id, "wav"), out: self.sound(id, "second"), check_model: Some(model), language: language.into(), threads: (cores / 2).clamp(2, 8) as i32, clips: Some(clips), ..Default::default() };
         let gpu = self.store.settings().gpu && self.engine(true).is_file();
+        let secs: i64 = t.clips.iter().flatten().map(|c| c.1 - c.0).sum();
+        self.plan(|p, _| p.units("second", secs as f64 / 1000.0));
         let mut r = Ok(());
         for g in if gpu { vec![true, false] } else { vec![false] } {
             t.gpu = g;
             t.engine = self.engine(g);
+            self.plan(|p, _| p.key("second", self.rate_key("second", g, language)));
             r = self.run_worker(id, &t);
             self.check()?;
             if r.is_ok() {
@@ -917,6 +990,7 @@ impl App {
         let n = b["speakers"].as_u64().unwrap_or(0).min(30) as usize;
         let (id, name) = (d.id.clone(), d.name.clone());
         self.launch(&id, &name, "speakers", move |a| {
+            a.expect(&d.language, &["sound", "speakers", "voices"]);
             a.prepare(&d.id, Path::new(&d.src))?;
             let o = a.work(&d.id, &d.language, n, Some(d.rows.clone()))?;
             let names = carry_names(&d, &o);
@@ -1000,7 +1074,7 @@ impl App {
         let id = b["id"].as_str().unwrap_or("");
         Ok(match what {
             "state" => self.state(),
-            "job" => serde_json::to_value(&*self.job.lock().unwrap()).unwrap(),
+            "job" => self.job_view(),
             "start" => return self.start(b),
             "proof" => return self.proof(b),
             "soften" => {

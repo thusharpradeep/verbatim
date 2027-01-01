@@ -5,6 +5,7 @@ mod deep;
 #[cfg(feature = "dev")]
 mod dev;
 mod engine;
+mod eta;
 mod export;
 mod fetch;
 mod lan;

@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.1.2. Verbatim runs on Windows 10 and 11.
+For version 1.1.3. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 
@@ -45,7 +45,7 @@ Recordings stay on your laptop, or go encrypted to the second laptop if you use 
 6. **UK spelling:** colour, centre, realise.
 7. Click **Start**.
 
-A long recording takes a while. The page shows the step and how far it is. You can use other programs meanwhile.
+A long recording takes a while. The page shows how long all of it still takes, when it will be ready, and the time for every step. The first time on a laptop, the total appears only after the words have begun; later it is known from the start. These times are estimates. You can use other programs meanwhile.
 
 An old Word file (.doc) can only be used if Microsoft Word is installed on the laptop you sit at. If it fails, open it in Word and save it as .docx.
 
@@ -74,6 +74,7 @@ Click **Check the next one** in the yellow box on the right. Verbatim plays that
 | The underlined words are uncertain, or people talk over each other. | Correct them if needed, then **Looks right** |
 
 - **Listen again** plays the part once more.
+- **Go back or ahead:** use the arrows beside "Correction 3 of 12". The left one goes to the one before, the right one to the one after. This also shows corrections you already answered. There you can choose the other word, or type in the line. **Go on checking** returns to what is still open. Going past a correction does not answer it.
 - **If both suggestions are wrong:** click into the line and type the right words. The bar changes to "Changed by you. Your words are used." Click **Done, next**.
 - **If you cannot hear it:** click the word, or select several, and press **Ctrl+I**. This writes [inaudible]. Some bars also have the button **Can't hear it**.
 - **Ctrl+Enter** keeps the text as it is and goes to the next one.
@@ -116,6 +117,7 @@ If lines are not checked yet, the app tells you. Those lines are saved the way t
 | Ctrl + Space | Play or pause |
 | Alt + Left or Right arrow | Back or forward 3 seconds |
 | Ctrl + Enter | Fine as it is, next one |
+| Alt + Up or Down arrow | Previous or next correction |
 | Ctrl + I | Write [inaudible] over the word or selection. While playing, add such a line |
 | Alt + 1 to 9 | Give the word or selection to that speaker |
 | Alt + Shift + 1 to 9 | Give it and what follows to that speaker |
@@ -155,7 +157,7 @@ One laptop does the heavy work. You sit at the other one, with your files and yo
 **Good to know:**
 
 - Keep Verbatim open and the lid up on the laptop that does the work.
-- That laptop shows what it is working on and how far it is.
+- That laptop shows what it is working on and how long it still takes.
 - If the Wi-Fi goes and the cable is there, or the other way round, it carries on by itself.
 - If both are gone, the work still carries on. Your changes wait and are saved when the connection is back. Keep Verbatim open until it says **Saved**.
 
