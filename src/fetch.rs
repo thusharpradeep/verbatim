@@ -1,4 +1,4 @@
-//! Downloads the speech files, and nothing else. Only when the user asks, only from the fixed
+//! Downloads the speech files. (`update.rs` is the only other use of the internet.) Only when the user asks, only from the fixed
 //! addresses in `models::ALL`, with the curl that is part of Windows. Every file must match its
 //! SHA-256 before it is used. Interrupted downloads carry on where they stopped.
 use crate::media;
@@ -29,7 +29,7 @@ pub struct Fetch {
     stop: std::sync::atomic::AtomicBool,
 }
 
-fn curl() -> PathBuf {
+pub fn curl() -> PathBuf {
     if let Some(p) = std::env::var_os("VERBATIM_CURL").filter(|_| cfg!(any(feature = "dev", test))) {
         return p.into();
     }

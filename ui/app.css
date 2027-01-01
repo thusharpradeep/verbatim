@@ -331,3 +331,6 @@ dialog .nowcard{background:var(--hush);margin:16px 0}
 .fld{display:grid;gap:5px;font-size:14px;font-weight:560}
 .fld input{width:100%;min-width:0;font-weight:400}
 .nowcard.away{border-left-color:var(--mark)}
+.newver .two{display:flex;gap:8px;margin-top:12px}
+.tick{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:14px}
+.set .tick input[type=checkbox]{width:17px;height:17px}

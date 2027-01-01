@@ -19,6 +19,7 @@ mod spell;
 mod stops;
 mod store;
 mod style;
+mod update;
 mod voice;
 #[cfg(windows)]
 mod window;

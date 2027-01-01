@@ -127,6 +127,7 @@ impl App {
         s["recent"] = json!(all);
         s["local"] = self.lan_state(false);
         s["first"] = json!(false);
+        s["mine"] = json!(crate::update::version());
         Ok(s)
     }
     fn look(&self, peer: &Peer) -> R<(Value, Vec<Meta>)> {

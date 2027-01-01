@@ -32,6 +32,8 @@ pub struct Local {
     pub sent: HashMap<String, String>,
     /// Settings changed here while the other laptop was off.
     pub prefs_due: bool,
+    /// This laptop does not look for updates by itself.
+    pub updates_off: bool,
 }
 
 struct Code {
@@ -129,6 +131,9 @@ impl App {
         let mut l = self.lan.local.lock().unwrap();
         f(&mut l);
         self.store.set_local(&*l)
+    }
+    pub fn updates_off(&self) -> bool {
+        self.lan.local.lock().unwrap().updates_off
     }
     pub fn server(&self) -> Option<Peer> {
         let l = self.lan.local.lock().unwrap();
@@ -672,6 +677,21 @@ impl App {
                 Ok(json!({}))
             }
             "now" => Ok(self.now()),
+            // Each laptop keeps itself up to date.
+            "update" => Ok(json!({"is": self.update.state(), "version": crate::update::version(), "auto": !self.updates_off(), "can": crate::update::installed(&self.home)})),
+            "update-auto" => {
+                let off = b["on"] == json!(false);
+                self.local(|l| l.updates_off = off)?;
+                if off {
+                    self.update.forget(&self.store.dir);
+                }
+                Ok(json!({}))
+            }
+            "update-look" => {
+                self.update.look(&self.store.dir);
+                Ok(json!({"is": self.update.state()}))
+            }
+            "update-now" => self.update_now().map(|_| json!({})),
             // Where the user is in a transcript belongs to the laptop they sit at.
             "seat" => {
                 let id = b["id"].as_str().unwrap_or("");

@@ -88,6 +88,7 @@ pub struct App {
     pub store: Store,
     pub models: Arc<Models>,
     fetch: Arc<Fetch>,
+    pub update: Arc<crate::update::Update>,
     pub shell: Box<dyn Shell>,
     pub temp: PathBuf,
     sounds: PathBuf,
@@ -153,10 +154,12 @@ impl App {
         let _ = std::fs::create_dir_all(&temp);
         let sounds = data.join("sound");
         let _ = std::fs::create_dir_all(&sounds);
-        let a = Arc::new(App { sounds, plan: Default::default(), making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), keep: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
+        let a = Arc::new(App { sounds, plan: Default::default(), making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), update: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), keep: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
         a.tidy_sound();
         a.tidy_received();
         a.lan_start();
+        let b = a.clone();
+        a.update.watch(a.home.clone(), a.store.dir.clone(), move || !b.updates_off());
         let b = a.clone();
         std::thread::spawn(move || {
             b.look_for_card();
@@ -188,9 +191,30 @@ impl App {
     pub fn close(&self) {
         self.stop();
         self.fetch.stop();
+        self.update.stop();
         self.stop_film();
         self.halt(None, false);
         let _ = std::fs::remove_dir_all(&self.temp);
+    }
+
+    /// Put the new version in place now. The program ends a moment after the answer.
+    pub fn update_now(self: &Arc<Self>) -> R<()> {
+        let j = self.job.lock().unwrap();
+        if j.state == "running" {
+            return Err(format!("Verbatim is working on “{}”. Update when it is finished.", j.name));
+        }
+        drop(j);
+        if !self.incoming().is_null() {
+            return Err("The other laptop is sending a recording. Update when it is finished.".into());
+        }
+        self.update.install(&self.home, &self.store.dir)?;
+        let a = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            a.close();
+            std::process::exit(0);
+        });
+        Ok(())
     }
 
     /// Once per computer: without a separate graphics card, use the processor.
@@ -258,6 +282,7 @@ impl App {
             "recent": self.store.list(),
             "exts": media::EXT,
             "style": crate::style::VERSION,
+            "version": crate::update::version(),
         })
     }
 

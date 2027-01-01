@@ -588,8 +588,9 @@ impl File {
         let name = |i: usize| self.paras[i].speaker.as_deref().unwrap_or("");
         let ask = named.iter().copied().find(|&i| asks(name(i)))?;
         let first = ask;
-        let known: Vec<&str> = named.iter().filter(|&&i| i >= ask).map(|&i| name(i)).collect();
-        let _ = known;
+        // With names in front of the words, a line under an empty name is not one more sample.
+        let own = |i: usize| self.paras[i].label.is_some_and(|l| l.0 == i);
+        let named: Vec<usize> = named.into_iter().filter(|&i| !own(ask) || own(i)).collect();
         let tell = named.iter().copied().find(|&i| i > ask && !asks(name(i)));
         // The block ends where a longer stretch without names begins.
         let mut last = ask;
@@ -601,7 +602,24 @@ impl File {
             last = i;
         }
         let head = self.paras[first].label.map_or(first, |l| l.0.min(first));
-        Some(Plan { first: head, last, ask: Some(ask), tell })
+        Some(Plan { first: head, last: self.tail(last), ask: Some(ask), tell })
+    }
+    /// A sample often ends with a name that has no words yet ("QUESTION:"). It belongs to it.
+    fn tail(&self, last: usize) -> usize {
+        let mut end = last;
+        for i in last + 1..self.paras.len() {
+            let p = &self.paras[i];
+            let t = p.text.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let name = !p.spoken && !p.table && t.ends_with(':') && (asks(t.trim_end_matches(':')) || self.paras[..=last].iter().any(|q| q.spoken && q.label.is_some() && q.speaker.as_deref().is_some_and(|s| name_key(s) == name_key(t))));
+            if !name {
+                break;
+            }
+            end = i;
+        }
+        end
     }
     /// The user says which lines to replace. Names among them still show how to write a turn.
     pub fn place(&self, first: usize, last: usize) -> Plan {
@@ -674,7 +692,7 @@ impl File {
             let like = if asks(who) { plan.ask.or(plan.tell) } else { plan.tell.or(plan.ask) }.unwrap_or(plan.first);
             self.turn(like, who, t)
         }).collect();
-        let (f, l) = (&self.paras[plan.first], &self.paras[plan.last]);
+        let (f, l) = (&self.paras[plan.first], &self.paras[self.tail(plan.last)]);
         if f.table != l.table {
             return Err("Choose lines of the template that are all in the table, or all outside it.".into());
         }
@@ -947,6 +965,18 @@ pub mod tests {
         let t = File::read(pack(&[p("*QUESTION:|~|Sample?"), "<w:p/>".into(), p("*DOE:|~|Answer."), "<w:p/>".into()].concat())).unwrap();
         let o = t.fill(&t.plan().unwrap(), &said(&[(0, "One? Two?"), (1, "A. B is. C is."), (1, "D is. E is.")], &["QUESTION", "LEE"]), &House::default()).unwrap();
         assert_eq!(texts(o), ["QUESTION:\tOne?  Two?", "", "LEE:\tA. B is.  C is.  D is.", "", "\tE is.", ""]);
+    }
+    #[test]
+    fn a_name_without_words_belongs_to_the_sample() {
+        let b = |end: &str| File::read(pack(&[p("Cover: text"), p("*QUESTION:|~|(Who asks)"), "<w:p/>".into(), p("*INTERVIEWEE:|~|(Who answers)"), "<w:p/>".into(), p("*QUESTION:|~"), "<w:p/>".into(), p(end)].concat())).unwrap();
+        let d = said(&[(0, "One?"), (1, "Two.")], &["QUESTION", "LEE"]);
+        let f = b("End of statement");
+        assert_eq!(f.plan().unwrap().last, 5);
+        // Also with a plan that was remembered before.
+        for last in [3, 5] {
+            assert_eq!(texts(f.fill(&Plan { last, ..f.plan().unwrap() }, &d, &House::default()).unwrap()), ["Cover: text", "QUESTION:\tOne?", "", "LEE:\tTwo.", "", "End of statement"]);
+        }
+        assert_eq!(b("Signed:").plan().unwrap().last, 5);
     }
     #[test]
     fn fills_tables_and_templates_without_samples() {

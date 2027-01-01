@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.2.0. Verbatim runs on Windows 10 and 11.
+For version 1.2.1. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 
@@ -22,7 +22,7 @@ Example questions:
 
 It makes mistakes, more of them with noise, distant voices and people talking at once. **Listen to the whole recording before you rely on a transcript.**
 
-Recordings stay on your laptop, or go encrypted to the second laptop if you use two (see "Two laptops"). They are never sent to the internet.
+Recordings stay on your laptop, or go encrypted to the second laptop if you use two (see "Two laptops"). They are never sent to the internet. Verbatim uses the internet only to get its speech files and its own updates.
 
 ## The first page
 
@@ -33,6 +33,7 @@ Recordings stay on your laptop, or go encrypted to the second laptop if you use 
 - **Your transcripts**: everything you did before. Click one to open it. A yellow label such as "4 to check" shows how many corrections are left. A transcript opens where you left off.
 - Top right: **Two laptops**, **Foot pedal** and **Settings**. When two laptops are connected, the first button shows the name of the other laptop, or **Shared**.
 - If the other laptop is off, a box says "… is not connected". You can still open, change and save your transcripts.
+- When there is a new version, a box says "Version … is ready". See "Updates".
 
 ## Check a transcript, step by step
 
@@ -41,7 +42,7 @@ Recordings stay on your laptop, or go encrypted to the second laptop if you use 
 1. Click **Check a transcript**.
 2. **Transcript:** click **Choose file** for a Word or text file, or **Paste text**.
 3. **Recording:** click **Choose file** and pick the audio or video.
-4. **Word template** (optional): click **Choose template**. Click the first line that the transcript should replace, then the last one. Verbatim shows how a question and an answer will look. Click **Looks right**. The template is remembered for the next time. **Don't use** switches it off for this check.
+4. **Word template** (optional): click **Choose template**. Click the first line that the transcript should replace, then the last one, if Verbatim does not find them itself. An empty line with only a name after the last one, such as "QUESTION:", is replaced too. Verbatim shows how a question and an answer will look. Click **Looks right**. The template is remembered for the next time. **Don't use** switches it off for this check.
 5. **Keep every "um" and repeated word:** leave this on for a word-for-word transcript.
 6. **UK spelling:** colour, centre, realise.
 7. Click **Start**.
@@ -206,7 +207,7 @@ To change one pedal, click its box and press the pedal. **Start again** clears a
 
 ## Two laptops
 
-One laptop does the heavy work. You sit at the other one, with your files and your pedal. Both need the same version of Verbatim, 1.2.0 or newer.
+One laptop does the heavy work. You sit at the other one, with your files and your pedal. Both need the same version of Verbatim. If the versions are different, the first page says so: close Verbatim on the older one and open it again.
 
 **When a transcript is finished, it is kept on the laptop you sit at,** with its sound and its Word file. You can open, play, change and save it there, also when the other laptop is off.
 
@@ -273,9 +274,26 @@ Transcripts are locked to the Windows account. The copies of the sound that Verb
 
 **Opening a new version shows the old one.** Only one Verbatim can be open. Close the old one first.
 
+**The update does not come.** Open **Settings** and look at **Updates**. It says what the last look found. Check that the laptop is on the internet, then click **Look now**. If an update did not work twice, Verbatim stops trying by itself. Click **Update now** on the first page, or install it by hand as described below.
+
 **Windows warns about the installer.** The file is not signed. Click **More info**, then **Run anyway**, but only if you downloaded it from the address below.
 
-## Install or update
+## Updates
+
+Verbatim updates itself. Each time it starts, and every six hours while it is open, it looks on GitHub for a new version. A new one is downloaded in the background while you work.
+
+- **By itself:** the update is installed the next time you open Verbatim. A small window says "Updating Verbatim" for about 15 seconds. Then Verbatim opens by itself. Do not switch the laptop off meanwhile.
+- **At once:** click **Update now** in the box "Version … is ready" on the first page. Verbatim closes, updates and opens again. This is not possible while it is working on a recording.
+
+Transcripts, settings, speech files, the pedal and the connection to the other laptop stay. With two laptops, each one updates itself, so each needs the internet now and then.
+
+**To look right now, or to switch this off:** open **Settings** and go to **Updates**. It shows your version and what the last look found. **Look now** looks at once. **Look for updates when Verbatim starts** is the switch.
+
+Looking for an update sends nothing about you, your recordings or your transcripts.
+
+## Install by hand
+
+Needed the first time. If you have version 1.2.0 or older, also do this once on both laptops. After that, updates come by themselves.
 
 1. Download `Verbatim-Setup.exe` from https://github.com/thusharpradeep/verbatim/releases/latest
 2. Close Verbatim if it is open.

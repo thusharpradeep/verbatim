@@ -112,6 +112,9 @@ pub fn run(home: PathBuf, data: PathBuf) {
             return;
         }
     }
+    if crate::update::at_start(&home, &data) {
+        return;
+    }
     let el = EventLoopBuilder::<Ui>::with_user_event().build();
     let mut wb = WindowBuilder::new().with_title("Verbatim").with_inner_size(LogicalSize::new(1240.0, 820.0)).with_min_inner_size(LogicalSize::new(860.0, 600.0)).with_visible(false);
     if let Ok(i) = Icon::from_resource(1, Some(PhysicalSize::new(32, 32))) {
