@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
 mod assign;
+mod back;
 mod deep;
 #[cfg(feature = "dev")]
 mod dev;
@@ -15,6 +16,7 @@ mod media;
 mod models;
 mod pedal;
 mod proof;
+mod short;
 mod spell;
 mod stops;
 mod store;
@@ -59,7 +61,9 @@ fn self_check(home: &Path, out: &Path) -> i32 {
     let stops = stops::ask(&e.join(ort), &[["I", "was", "at", "the.", "Store", "when", "he", "came", "in", "there."].map(String::from).to_vec()]).map(|g| g[0][3].none > 0.9);
     let media = media::quiet(std::process::Command::new(e.join(ff)).arg("-version")).output().map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string());
     let deep = media::quiet(&mut std::process::Command::new(e.join(if cfg!(windows) { "deep.exe" } else { "deep" }))).status().map(|s| s.code() == Some(2));
+    // Only where a graphics card can be used, so it does not count for the result.
+    let many = engine::Fast::path(&e.join("gpu").join(dll)).is_file();
     let ok = matches!(speech, Ok(true)) && matches!(stops, Ok(true)) && media.is_ok() && matches!(deep, Ok(true));
-    let _ = std::fs::write(out, format!("speech {speech:?}\nfull stops {stops:?}\nmedia {media:?}\ndeep {deep:?}\nok {ok}\n"));
+    let _ = std::fs::write(out, format!("speech {speech:?}\nfull stops {stops:?}\neight at once {many}\nmedia {media:?}\ndeep {deep:?}\nok {ok}\n"));
     !ok as i32
 }

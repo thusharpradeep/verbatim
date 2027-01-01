@@ -1,7 +1,7 @@
 //! Runs in a separate process so a crash or a cancel never touches the open transcript,
 //! and so all model memory is returned when it ends.
 use crate::assign::{self, Row, INAUDIBLE};
-use crate::engine::{Engine, Turn, Word};
+use crate::engine::{Engine, Fast, Session, Turn, Word, TOGETHER};
 use crate::{media, voice};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -44,6 +44,13 @@ pub struct Task {
     pub clips: Option<Vec<(i64, i64)>>,
     /// Existing rows: only work out the speakers again.
     pub rows: Option<Vec<Row>>,
+    /// Read several clips at once: the lead below which a word counts as a close call, or 0 when this
+    /// computer has not shown yet that both ways give the same. Without it, one clip at a time.
+    #[serde(default)]
+    pub fast: Option<f32>,
+    /// Only compare the two ways on this recording.
+    #[serde(default)]
+    pub speed: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -106,6 +113,9 @@ fn run(t: Task) -> Result<(), String> {
         say(json!({"t":"done"}));
         return Ok(());
     }
+    if t.speed {
+        return speed(&t);
+    }
     let began = std::time::Instant::now();
     let pcm = media::read_wav(&t.wav)?;
     if pcm.len() < 4800 {
@@ -117,22 +127,10 @@ fn run(t: Task) -> Result<(), String> {
 
     // 1. Words
     let mut words: Vec<Word> = vec![];
+    let mut fast = t.fast;
     if t.rows.is_none() {
         stage("words", 0.0);
-        let s = eng.open(&t.main_model, t.threads, t.gpu)?;
-        let parts = assign::chunks(&pcm, 28);
-        for (i, &(a, b)) in parts.iter().enumerate() {
-            let clip = &pcm[a..b];
-            if clip.iter().any(|x| x.abs() > 0.0006) {
-                let mut got = s.words(clip, lang, a as i64 / 16)?;
-                if t.reread && !got.is_empty() {
-                    assign::doubt(&mut got, &s.words(&slower(clip), lang, 0)?);
-                }
-                say(json!({"t":"text","at":a / 16,"text":assign::join(&got)}));
-                words.extend(got);
-            }
-            stage("words", (i + 1) as f32 / parts.len() as f32);
-        }
+        (words, fast) = write(&eng, &t, &pcm, lang)?;
     }
 
     // 2. Speakers
@@ -183,17 +181,24 @@ fn run(t: Task) -> Result<(), String> {
         }
         None => assign::build(&words, &assign::label(&words, &smooth), &turns, LOW, need_voices),
     };
+    // Whether two similar voices were taken for one. That runs on the processor, from the rows as they
+    // are now: what the second listen adds does not count there. So it runs while the card is busy.
+    let alike = (t.gpu && t.rows.is_none() && t.speakers == 0 && heard).then(|| t.voice_model.clone()).flatten().map(|m| Alike::start(&t, m, &pcm, &rows));
     if t.rows.is_none() && heard {
         let found = assign::gaps(&turns, &words, 350);
         if !found.is_empty() {
             stage("check", 0.0);
             let mut guess: Vec<Vec<Word>> = vec![vec![]; found.len()];
             if t.reread {
-                let s = eng.open(&t.main_model, t.threads, t.gpu)?;
-                for (i, g) in found.iter().enumerate() {
-                    let (clip, at) = close_up(&pcm, g.0, g.1.min(g.0 + 24_000));
-                    guess[i] = s.words(&clip, lang, at)?;
-                    stage("check", 0.5 * (i + 1) as f32 / found.len() as f32);
+                let mut r = Reader::new(&eng, &t, lang, fast)?;
+                let n = found.len();
+                for (k, part) in found.chunks(TOGETHER).enumerate() {
+                    let (clips, at): (Vec<_>, Vec<_>) = part.iter().map(|g| close_up(&pcm, g.0, g.1.min(g.0 + 24_000))).unzip();
+                    let got = r.read(&clips, &mut |j| stage("check", 0.5 * (k * TOGETHER + j) as f32 / n as f32))?;
+                    for (j, mut w) in got.into_iter().enumerate() {
+                        shift(&mut w, at[j]);
+                        guess[k * TOGETHER + j] = w;
+                    }
                 }
             }
             let other = match &t.check_model {
@@ -257,15 +262,260 @@ fn run(t: Task) -> Result<(), String> {
     if need_voices {
         rows = if t.rows.is_none() { assign::merge(rows) } else { assign::rejoin(rows) };
     }
+    let was: Vec<i32> = rows.iter().map(|r| r.spk).collect();
     let speakers = assign::renumber(&mut rows);
     // Nemotron can fold two similar voices into one. Say so rather than guess.
     let mut mixed = None;
-    if let (0, true, Some(m)) = (t.speakers, heard, &t.voice_model) {
+    if let Some(a) = alike {
+        mixed = a.end().and_then(|k| was.iter().position(|w| *w == k)).map(|i| rows[i].spk);
+    } else if let (0, true, Some(m)) = (t.speakers, heard, &t.voice_model) {
         stage("voices", 0.0);
         mixed = voice::Encoder::new(&t.ort, m, t.threads as usize).and_then(|mut e| voice::mixed(&mut e, &pcm, &rows, speakers, |p| stage("voices", p))).unwrap_or(None);
     }
     let out = Outcome { rows, speakers, method, notes, mixed, seconds: began.elapsed().as_secs_f32(), turns };
     std::fs::write(&t.out, serde_json::to_vec(&out).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    say(json!({"t":"done"}));
+    Ok(())
+}
+
+/// `voice::mixed` beside the other work.
+struct Alike {
+    run: std::thread::JoinHandle<Option<i32>>,
+    shown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl Alike {
+    fn start(t: &Task, model: PathBuf, pcm: &[f32], rows: &[Row]) -> Self {
+        let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (s, ort, threads, pcm, was) = (shown.clone(), t.ort.clone(), t.threads as usize, pcm.to_vec(), rows.to_vec());
+        let run = std::thread::spawn(move || {
+            let mut rows = was.clone();
+            rows.sort_by_key(|r| r.s);
+            let old: Vec<i32> = rows.iter().map(|r| r.spk).collect();
+            let speakers = assign::renumber(&mut rows);
+            let tick = |p| if s.load(std::sync::atomic::Ordering::Relaxed) { stage("voices", p) };
+            let k = voice::Encoder::new(&ort, &model, threads).and_then(|mut e| voice::mixed(&mut e, &pcm, &rows, speakers, tick)).unwrap_or(None)?;
+            rows.iter().position(|r| r.spk == k).map(|i| old[i])
+        });
+        Alike { run, shown }
+    }
+    /// The speaker as the rows had it at the start.
+    fn end(self) -> Option<i32> {
+        if !self.run.is_finished() {
+            stage("voices", 0.0);
+            self.shown.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.run.join().ok().flatten()
+    }
+}
+
+fn shift(w: &mut [Word], by: i64) {
+    w.iter_mut().for_each(|w| {
+        w.s += by;
+        w.e += by;
+    });
+}
+
+/// Reads clips with the speech model: several at once where that is known to give the same, otherwise
+/// one after the other.
+struct Reader<'a> {
+    eng: &'a Engine,
+    t: &'a Task,
+    lang: Option<&'a str>,
+    slow: Option<Session<'a>>,
+    fast: Option<Fast>,
+}
+impl<'a> Reader<'a> {
+    fn new(eng: &'a Engine, t: &'a Task, lang: Option<&'a str>, near: Option<f32>) -> Result<Self, String> {
+        let mut r = Reader { eng, t, lang, slow: None, fast: None };
+        match near.filter(|n| *n > 0.0) {
+            Some(n) => match Fast::open(&t.engine, &t.main_model, t.threads, t.gpu) {
+                Ok(f) => {
+                    f.near_tie(n);
+                    r.fast = Some(f);
+                }
+                Err(e) => r.give_up(&e)?,
+            },
+            None => r.slow()?,
+        }
+        Ok(r)
+    }
+    fn slow(&mut self) -> Result<(), String> {
+        self.fast = None; // both together would not fit on a small card
+        if self.slow.is_none() {
+            self.slow = Some(self.eng.open(&self.t.main_model, self.t.threads, self.t.gpu)?);
+        }
+        Ok(())
+    }
+    fn give_up(&mut self, why: &str) -> Result<(), String> {
+        say(json!({"t":"fast","near":null,"why":why}));
+        self.slow()
+    }
+    fn one(&self, clip: &[f32]) -> Result<Vec<Word>, String> {
+        self.slow.as_ref().ok_or("The speech model is not open")?.words(clip, self.lang, 0)
+    }
+    /// Times count from the start of each clip.
+    fn read(&mut self, clips: &[Vec<f32>], tick: &mut dyn FnMut(usize)) -> Result<Vec<Vec<Word>>, String> {
+        let mut out = vec![];
+        for part in clips.chunks(TOGETHER) {
+            let had = out.len();
+            if let Some(f) = &self.fast {
+                match f.read(part, self.lang, &mut |n| tick(had + n)) {
+                    Ok(v) => {
+                        out.extend(v);
+                        continue;
+                    }
+                    Err(e) => self.give_up(&e)?,
+                }
+            }
+            for c in part {
+                out.push(self.one(c)?);
+                tick(out.len());
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Both ways read the same clips on this computer. Only when every word and every time is the same is
+/// the faster one used. The times are the sensitive part: the smallest difference in the listening
+/// shows there first. `old` is what one at a time gave (None where it was not needed).
+fn trial(t: &Task, lang: Option<&str>, clips: &[Vec<f32>], old: &[Option<Vec<Word>>], secs: f64) -> Result<(Fast, f32), String> {
+    let f = Fast::open(&t.engine, &t.main_model, t.threads, t.gpu)?;
+    let mut off = 0f32;
+    for part in clips.chunks_exact(TOGETHER).take(2) {
+        off = off.max(f.rounding(part, lang).ok_or("The two ways could not be compared")?);
+    }
+    // A close call is three times what this card was seen to round differently, and never less than 0.1.
+    let near = (off * 3.0).max(0.1);
+    if near > 1.0 {
+        return Err(format!("This card rounds too differently ({off:.3})"));
+    }
+    f.near_tie(near);
+    let began = std::time::Instant::now();
+    let (mut i, mut same, mut of) = (0, 0, 0);
+    // Smaller groups come up at the end of every recording, so they are tried too.
+    for size in [8, 8, 8, 5, 3].into_iter().cycle() {
+        if i >= clips.len() {
+            break;
+        }
+        let part = &clips[i..(i + size).min(clips.len())];
+        for (w, o) in f.read(part, lang, &mut |_| ())?.iter().zip(&old[i..]) {
+            if let Some(o) = o {
+                of += 1;
+                same += (w == o) as usize;
+            }
+        }
+        i += part.len();
+    }
+    let new = began.elapsed().as_secs_f64();
+    say(json!({"t":"fast","near":if same == of { Some(near) } else { None },"old":secs,"new":new,"same":same,"of":of,"rounding":off,"alone":f.alone(),"why":if same == of { "" } else { "It did not give the same words" }}));
+    if same == of { Ok((f, near)) } else { Err(String::new()) }
+}
+
+/// The words of the whole recording, and the way they were read.
+fn write(eng: &Engine, t: &Task, pcm: &[f32], lang: Option<&str>) -> Result<(Vec<Word>, Option<f32>), String> {
+    let parts = assign::chunks(pcm, 28);
+    let loud: Vec<(usize, usize, usize)> = parts.iter().enumerate().filter(|(_, p)| pcm[p.0..p.1].iter().any(|x| x.abs() > 0.0006)).map(|(i, p)| (i, p.0, p.1)).collect();
+    let each = if t.reread { 2 } else { 1 };
+    let clips = |p: &[(usize, usize, usize)]| -> Vec<Vec<f32>> {
+        p.iter().flat_map(|p| {
+            let c = &pcm[p.1..p.2];
+            if t.reread { vec![c.to_vec(), slower(c)] } else { vec![c.to_vec()] }
+        }).collect()
+    };
+    let mut words = vec![];
+    let mut take = |p: &(usize, usize, usize), mut got: Vec<Word>, again: Option<&[Word]>| {
+        shift(&mut got, p.1 as i64 / 16);
+        if let (Some(a), false) = (again, got.is_empty()) {
+            assign::doubt(&mut got, a);
+        }
+        say(json!({"t":"text","at":p.1 / 16,"text":assign::join(&got)}));
+        words.extend(got);
+        stage("words", (p.0 + 1) as f32 / parts.len() as f32);
+    };
+    // A computer that has not been compared yet reads the first 32 clips both ways. What one at a time
+    // gave is used. A recording with fewer says too little, and takes no time anyway.
+    let first = if t.fast == Some(0.0) && loud.len() * each >= 2 * TOGETHER { (32 / each).min(loud.len()) } else { 0 };
+    let known = t.fast.filter(|n| *n > 0.0);
+    let mut r = Reader::new(eng, t, lang, known)?;
+    let one = |r: &Reader, p: &(usize, usize, usize)| -> Result<(Vec<Word>, Option<Vec<Word>>), String> {
+        let c = &pcm[p.1..p.2];
+        let got = r.one(c)?;
+        let again = if t.reread && !got.is_empty() { Some(r.one(&slower(c))?) } else { None };
+        Ok((got, again))
+    };
+    let mut near = known;
+    if first > 0 {
+        let began = std::time::Instant::now();
+        let mut old = vec![];
+        for p in &loud[..first] {
+            let (got, again) = one(&r, p)?;
+            take(p, got.clone(), again.as_deref());
+            old.push(Some(got));
+            if t.reread {
+                old.push(again);
+            }
+        }
+        let secs = began.elapsed().as_secs_f64();
+        say(json!({"t":"trying"}));
+        r.slow = None;
+        match trial(t, lang, &clips(&loud[..first]), &old, secs) {
+            Ok((f, n)) => {
+                near = Some(n);
+                r.fast = Some(f);
+            }
+            Err(e) => {
+                if !e.is_empty() {
+                    say(json!({"t":"fast","near":null,"why":e}));
+                }
+                r.slow()?;
+            }
+        }
+    }
+    if r.fast.is_none() {
+        for p in &loud[first..] {
+            let (got, again) = one(&r, p)?;
+            take(p, got, again.as_deref());
+        }
+        return Ok((words, None));
+    }
+    for part in loud[first..].chunks(TOGETHER / each) {
+        let got = r.read(&clips(part), &mut |n| stage("words", (part[0].0 as f32 + n as f32 / each as f32 * 0.9) / parts.len() as f32))?;
+        let mut got = got.into_iter();
+        for p in part {
+            let (a, b) = (got.next().unwrap_or_default(), if t.reread { got.next() } else { None });
+            take(p, a, b.as_deref());
+        }
+    }
+    if r.fast.is_none() {
+        near = None;
+    }
+    Ok((words, near))
+}
+
+/// The speed test: the test recording both ways, and nothing else.
+fn speed(t: &Task) -> Result<(), String> {
+    let pcm = media::read_wav(&t.wav)?;
+    let eng = Engine::load(&t.engine)?;
+    let lang = Some(t.language.as_str());
+    let clips: Vec<Vec<f32>> = assign::chunks(&pcm, 28).into_iter().flat_map(|(a, b)| [pcm[a..b].to_vec(), slower(&pcm[a..b])]).collect();
+    stage("speed", 0.0);
+    let s = eng.open(&t.main_model, t.threads, t.gpu)?;
+    s.words(&clips[0], lang, 0)?; // the first one includes getting the card ready
+    let began = std::time::Instant::now();
+    let mut old = vec![];
+    for (i, c) in clips.iter().enumerate() {
+        old.push(Some(s.words(c, lang, 0)?));
+        stage("speed", 0.5 * (i + 1) as f32 / clips.len() as f32);
+    }
+    let secs = began.elapsed().as_secs_f64();
+    drop(s);
+    stage("speed", 0.6);
+    if let Err(e) = trial(t, lang, &clips, &old, secs) {
+        if !e.is_empty() {
+            say(json!({"t":"fast","near":null,"why":e}));
+        }
+    }
     say(json!({"t":"done"}));
     Ok(())
 }

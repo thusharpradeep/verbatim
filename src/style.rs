@@ -8,7 +8,7 @@ use crate::store::Doc;
 use std::collections::{HashMap, HashSet};
 
 /// Goes up when the rules grow: transcripts with a lower number are offered the new ones once.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const OVER: &str = "[overtalk]";
 /// Sentences in a paragraph.
 pub const MOST: usize = 3;

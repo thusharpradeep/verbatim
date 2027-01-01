@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.3.2. Verbatim runs on Windows 10 and 11.
+For version 1.4.0. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 
@@ -75,7 +75,8 @@ There are two ways. You can mix them.
 
 | Kind | Colour | What it is about |
 |---|---|---|
-| **Words** | Yellow | A word is wrong, missing, too much or uncertain |
+| **Words** | Yellow | A word is wrong, too much or uncertain |
+| **Missing words** | Orange, a small diamond in the line | Something is heard here that the transcript does not have |
 | **Speakers** | Violet | It is not certain who says it, or people talk over each other |
 | **Full stops** | Green | A full stop that may stand in the middle of a sentence |
 
@@ -84,10 +85,10 @@ There are two ways. You can mix them.
 | The bar says | What to click |
 |---|---|
 | Written: "fifteen". I hear "thirty". | **Keep "fifteen"** or **Use "thirty"** |
-| Missing in the transcript: "…" | **Add it** or **Leave it out** |
+| Possible missing words: "…" | **Add it** or **Leave it out** |
 | I don't hear "…" on the recording. | **Keep it** or **Remove it** |
 | The transcript gives this to one person. It sounds like another. | **Keep …** or **Change to …** |
-| This is on the recording but not in the transcript. | **Add it** or **Leave it out** |
+| Possible missing line: this is on the recording but not in the transcript. | **Add it** or **Leave it out** |
 | Does the sentence really end here? | **Keep it**, **No full stop**, **Use a comma** or **Write " - "** |
 | This sounds like a question. | **Keep it** or **Use "?"** |
 | The underlined words are uncertain, or people talk over each other. | Correct them if needed, then **Looks right** |
@@ -103,7 +104,7 @@ There are two ways. You can mix them.
 
 Small, clear mistakes are corrected without asking. On the right, under **Changed for you**, click **Look through … corrections** to hear each one. **Put it back** undoes one. **Next** goes on.
 
-Words like "um" and "uh" that were clearly heard but are missing are added without asking. You find them in the same place.
+Words like "um" and "uh" that are missing but were heard the same way twice are added without asking. You find them in the same place. Ones it is not sure about are not added and not asked, so listen for them.
 
 ### 5. Save
 
@@ -119,6 +120,13 @@ Everything you change is saved inside Verbatim by itself, about half a second la
 
 The first time, the app tells you if something is not checked yet. Those places are saved the way the transcript had them, and missing lines that nobody confirmed are left out.
 
+**If you change the file in Word:** save it there with **Ctrl+S**. If the transcript is open in Verbatim, the changed words are there a second or two later; if not, they come when you open it. Changes you made in Verbatim in the meantime stay. **Undo** takes the ones from Word back.
+
+- Only the file you last saved from Verbatim counts, as long as it stays in the same place with the same name.
+- Words, new paragraphs, removed paragraphs and the names of speakers come back. A name you change everywhere in Word is changed in Verbatim too; a name you change at one paragraph gives that paragraph to that person.
+- Headings do not come back, and neither does a place you changed in both programs: there, Verbatim keeps its own and tells you. Before **Update Word file** writes over such a change, it asks.
+- The other way round, close the file in Word first. **Update Word file** cannot write to it while Word has it open.
+
 ## Write a new transcript
 
 1. Click **Write a new one** and choose the recording, or drop the file in the window.
@@ -127,6 +135,16 @@ The first time, the app tells you if something is not checked yet. Those places 
 4. Click **Export** and choose **Word document**, **Plain text**, **Subtitles for a video** or **Copy all text**. **Include times** adds a time to every paragraph. After a Word document was saved, **Update Word file** and **Ctrl+S** write over it. The small arrow beside that button opens the other choices.
 
 **Deep check:** after a new transcript, Verbatim can listen again where people talk at the same time. It runs in the background and you can keep working. If it finds lines, click **Add them**, then check each one. **Stop** pauses it and **Continue** goes on later.
+
+## Faster on a graphics card
+
+On a laptop with a separate graphics card, Verbatim can read eight parts of a recording at once. The text stays the same. You do not have to do anything:
+
+- The start of the first recording is read both ways. Only if every word and every time is the same does Verbatim use the faster way from then on. After a new graphics card driver, and every three months, it compares again.
+- Where the model hesitates between two words, that part is read again the usual way.
+- If anything differs or fails, Verbatim stays with the usual way.
+
+To see what it saves on your laptop: open **Settings** and click **Speed test** beside **Faster writing on the graphics card**. It reads a made-up recording both ways, which takes a minute or two, and shows both times. With two laptops, this is about the laptop that does the work.
 
 ## How the text is written
 
@@ -142,6 +160,8 @@ Verbatim writes every transcript in the same style:
 New transcripts get this by themselves. An older one gets it once, when you open it. This only looks at the text, so nothing is processed again. A message tells you how many places changed, and **Undo** takes it back. To do it again later, click the three dots at the top, then **Tidy up commas, dashes and full stops**.
 
 **Wrong full stops.** The speech model often writes a full stop where somebody only paused. Verbatim removes the plain cases, such as "at the. Store", and lists them under **Changed for you**. The others become corrections of the kind **Full stops**. This is not perfect. In a test with written-out telephone calls it found about 84 of 100 wrong full stops, and it questioned about 4 of 100 right ones. It works only for English.
+
+**Transcripts you made before** get these rules too, without listening to the recording again: Verbatim applies them once when you open one, and **Undo** takes it back. To do it again later, click the three dots at the top right, then **Tidy up commas, dashes and full stops**.
 
 ## File types
 
@@ -167,6 +187,7 @@ The type that is already there writes `.. .. .. . .. .` for words that can't be 
 ## Correcting and listening
 
 - **Text:** click into a line and type. Everything is saved by itself.
+- **Move with the keys:** the arrow keys go through the whole transcript, from one paragraph into the next, as in Word. **Ctrl+Home** and **Ctrl+End** go to the beginning and the end.
 - **Who said a line:** click the name above the line and pick another person.
 - **Only some words belong to someone else:** select the words and click **Who said this?**, or right-click them.
 - **Split a line:** click between two words and press **Enter**. **Join** it to the line above with **Backspace** at the start of the line.
@@ -181,6 +202,8 @@ The type that is already there writes `.. .. .. . .. .` for words that can't be 
 |---|---|
 | Ctrl + Space | Play or pause |
 | Alt + Left or Right arrow | Back or forward 3 seconds |
+| Arrow keys | Move through the text, also into the next paragraph |
+| Ctrl + Home or End | Beginning or end of the transcript |
 | Ctrl + Enter | Fine as it is, next one |
 | Alt + Up or Down arrow | Previous or next correction |
 | Ctrl + I | Can't hear it: write the mark over the word or selection. While playing, add a line with it |
@@ -188,6 +211,22 @@ The type that is already there writes `.. .. .. . .. .` for words that can't be 
 | Alt + Shift + 1 to 9 | Give it and what follows to that speaker |
 | Ctrl + F | Find and replace. Enter: next, Shift + Enter: previous |
 | Ctrl + S | Save. If there is a Word file, it is updated too |
+
+## Shortcuts for typing
+
+These work as in Word: type `db` and press **Space**, and it becomes the longer text. Only Space does it. The shortcut must stand alone: in "audble" nothing changes.
+
+**To take over the ones from Word:** open **Settings**, click **Edit** beside **Shortcuts for typing**, then **Get them from Word**. Save and close Word first. This copies Word's AutoCorrect list for your usual language on the laptop you sit at. Nothing in Word changes. Do it again after you add new ones in Word.
+
+- **To add one by hand:** fill in **You type** and **It becomes**, then click **Add**. The bin deletes one.
+- **With a capital letter:** `Db` at the start of a sentence works too. The longer text then begins with a capital letter.
+- **Dots for what cannot be heard** become the mark of your file type.
+- **Ctrl+Z** right after it brings back what you typed.
+- Symbols such as Word's smileys are left out.
+
+## Spaces and paragraph marks
+
+The **¶** button at the top right of a transcript works like the one in Word. It shows a dot for each space, two after a sentence, and **¶** where a paragraph ends. **Ctrl+Shift+8** does the same. The marks are only on the screen, never in the Word file. In a line you are typing in, they are drawn when you leave the line.
 
 ## Foot pedal
 
@@ -263,7 +302,7 @@ Transcripts are locked to the Windows account. The copies of the sound that Verb
 
 **"Verbatim is already working on a recording."** It does one at a time. Wait until it is finished.
 
-**A long recording takes very long.** This depends on the laptop. In **Settings**, turn off **Second listen** or the **Deep check** to make it faster. More mistakes stay unmarked then.
+**A long recording takes very long.** This depends on the laptop. Keep it plugged in: on battery most laptops slow the graphics card down. In **Settings**, turn off **Second listen** or the **Deep check** to make it faster. More mistakes stay unmarked then.
 
 **The speakers are mixed up.** In a new transcript, click **Wrong number of speakers?** and choose how many people speak. Your words and corrections stay. In a checked transcript, use **Who is who**.
 

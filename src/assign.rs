@@ -33,6 +33,9 @@ pub struct Alt {
     /// The user has decided on it.
     #[serde(default)]
     pub done: bool,
+    /// It was about words that were missing. The window sets this, so that it is still known later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]

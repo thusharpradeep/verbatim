@@ -187,7 +187,7 @@ fn alike(a: &str, b: &str) -> f32 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Op {
+pub enum Op {
     Same(usize, usize),
     Swap(usize, usize),
     Lost(usize),
@@ -196,7 +196,7 @@ enum Op {
 
 /// Line up two long word lists. Rare phrases they share pin the two together; the stretches
 /// between the pins are compared word by word.
-fn line_up(a: &[String], b: &[String]) -> Vec<Op> {
+pub fn line_up(a: &[String], b: &[String]) -> Vec<Op> {
     let mut out = vec![];
     pin(a, b, 0, 0, 4, &mut out);
     out

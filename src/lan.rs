@@ -34,6 +34,10 @@ pub struct Local {
     pub prefs_due: bool,
     /// This laptop does not look for updates by itself.
     pub updates_off: bool,
+    /// What came out when this laptop's card was compared (see `worker::trial`).
+    pub fast: Option<crate::app::FastWay>,
+    /// Shortcuts for typing on this laptop.
+    pub short: crate::short::List,
 }
 
 struct Code {
@@ -82,10 +86,10 @@ pub struct Lan {
 
 pub const LOST: &str = "The other laptop does not answer. Check the cable, and that Verbatim is open there.";
 /// What the other laptop may ask for. Nothing that opens a window here or changes the sharing.
-const MAY: [&str; 34] = [
+const MAY: [&str; 35] = [
     "word-original", "template-bytes",
     "state", "job", "start", "proof", "tidy", "template", "template-info", "template-place", "template-off", "sample", "cancel", "open", "sound", "sound-progress", "film", "film-progress", "film-stop", "deep",
-    "deep-start", "deep-stop", "deep-seen", "deep-take", "deep-drop", "save", "delete", "relabel", "settings", "fetch", "fetch-stop", "word-bytes", "export-bytes", "collect",
+    "deep-start", "deep-stop", "deep-seen", "deep-take", "deep-drop", "save", "delete", "relabel", "settings", "fetch", "fetch-stop", "word-bytes", "export-bytes", "collect", "speed",
 ];
 
 pub fn my_name() -> String {
@@ -131,6 +135,9 @@ impl App {
         let mut l = self.lan.local.lock().unwrap();
         f(&mut l);
         self.store.set_local(&*l)
+    }
+    pub fn fast_was(&self) -> Option<crate::app::FastWay> {
+        self.lan.local.lock().unwrap().fast.clone()
     }
     pub fn updates_off(&self) -> bool {
         self.lan.local.lock().unwrap().updates_off
@@ -677,6 +684,22 @@ impl App {
                 Ok(json!({}))
             }
             "now" => Ok(self.now()),
+            // The Word file is on the laptop it was saved on.
+            "word-back" => self.word_back(b),
+            // Shortcuts belong to the laptop that is typed on.
+            "short" => {
+                if b["list"].is_object() {
+                    let l = crate::short::given(&b["list"]);
+                    self.local(|x| x.short = l)?;
+                }
+                Ok(json!({"list": self.lan.local.lock().unwrap().short}))
+            }
+            "short-word" => {
+                let word = crate::short::from_word()?;
+                let mut r = json!({});
+                self.local(|l| r = crate::short::add(&mut l.short, word))?;
+                Ok(r)
+            }
             // Each laptop keeps itself up to date.
             "update" => Ok(json!({"is": self.update.state(), "version": crate::update::version(), "auto": !self.updates_off(), "can": crate::update::installed(&self.home)})),
             "update-auto" => {

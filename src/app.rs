@@ -30,6 +30,26 @@ pub trait Shell: Send + Sync {
     fn admit(&self) -> R<()>;
 }
 
+/// Raised when `words/` or the way it is compared changes: every card is then compared again.
+const FAST_PART: u32 = 1;
+/// What came out when one clip at a time and several at once were compared on this card.
+#[derive(Clone, Serialize, serde::Deserialize, Default, Debug)]
+#[serde(default)]
+pub struct FastWay {
+    pub key: String,
+    pub at: u64,
+    /// The lead that counts as a close call. None: several at once is not used here.
+    pub near: Option<f32>,
+    /// Seconds for the same clips, one at a time and together.
+    pub old: f64,
+    pub new: f64,
+    pub same: u32,
+    pub of: u32,
+    pub rounding: f32,
+    pub alone: u32,
+    pub why: String,
+}
+
 #[derive(Clone, Serialize, Default)]
 pub struct Job {
     pub n: u64,
@@ -41,6 +61,8 @@ pub struct Job {
     pub p: f32,
     pub text: Vec<Value>,
     pub problem: String,
+    /// What it does just now, in words, if that is not clear from the step.
+    pub note: String,
     /// The other laptop that asked for it, if one did.
     pub by: String,
 }
@@ -239,7 +261,7 @@ impl App {
         let _ = self.store.set_settings(&s);
     }
 
-    /// Times and steps of the deep check, for finding faults. Never names or words.
+    /// Times and steps, for finding faults. Never names or words.
     fn log(&self, line: &str) {
         use std::io::Write;
         let p = self.home.join("log.txt");
@@ -280,6 +302,7 @@ impl App {
             "settings": self.store.settings(),
             "deep_blocked": self.deep_blocked(),
             "deep_gpu_here": self.tool("deep-gpu").is_file(),
+            "fast": self.fast_state(),
             "recent": self.store.list(),
             "exts": media::EXT,
             "style": crate::style::VERSION,
@@ -300,6 +323,46 @@ impl App {
             self.plan(|p, _| p.sound(ms as f64 / 1000.0));
         }
     }
+    /// What this card's driver is, as far as its files tell. A new one is compared again.
+    fn driver() -> String {
+        let d = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32")).unwrap_or_default();
+        ["nvapi64.dll", "atiadlxx.dll", "vulkan-1.dll"].iter().filter_map(|f| {
+            let m = std::fs::metadata(d.join(f)).ok()?;
+            let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+            Some(format!("{f} {} {t}", m.len()))
+        }).collect::<Vec<_>>().join(", ")
+    }
+    fn fast_key() -> String {
+        format!("{FAST_PART}, {}", Self::driver())
+    }
+    /// Several clips at once on the card: the lead that counts as a close call, 0 when the two ways were
+    /// not compared yet, or None when it is not used.
+    fn fast_way(&self) -> Option<f32> {
+        if !self.store.settings().gpu || !crate::engine::Fast::path(&self.engine(true)).is_file() {
+            return None;
+        }
+        match self.fast_was() {
+            Some(f) if f.key == Self::fast_key() && store::now() < f.at + 90 * 86_400 => f.near,
+            _ => Some(0.0),
+        }
+    }
+    fn fast_state(&self) -> Value {
+        let here = crate::engine::Fast::path(&self.engine(true)).is_file();
+        let now = self.fast_was().filter(|f| f.key == Self::fast_key());
+        json!({"here": here && self.models.path("words").is_some(), "was": now})
+    }
+    /// A message of the worker about the two ways.
+    fn fast_seen(&self, v: &Value) {
+        let n = |k: &str| v[k].as_f64().unwrap_or(0.0);
+        let f = FastWay { key: Self::fast_key(), at: store::now(), near: v["near"].as_f64().map(|x| x as f32), old: n("old"), new: n("new"), same: n("same") as u32, of: n("of") as u32, rounding: n("rounding") as f32, alone: n("alone") as u32, why: v["why"].as_str().unwrap_or("").into() };
+        self.log(&format!("eight at once: {} of {} the same, one by one {:.1} s, together {:.1} s, {} close calls, rounding {:.4}, {}", f.same, f.of, f.old, f.new, f.alone, f.rounding, if f.near.is_some() { "used" } else { "not used" }));
+        if !f.why.is_empty() {
+            self.log(&format!("because: {}", f.why));
+        }
+        let _ = self.local(|l| l.fast = Some(f));
+        self.set(|j| j.note.clear());
+    }
+
     /// Which steps are ahead, so that the time they take can be told.
     fn expect(&self, language: &str, steps: &[&str]) {
         let gpu = self.store.settings().gpu && self.engine(true).is_file();
@@ -307,17 +370,17 @@ impl App {
             "check" | "second" => self.models.path("check").is_some(),
             "voices" => self.models.path("voices").is_some(),
             _ => true,
-        }).map(|s| (*s, self.rate_key(s, gpu, language))).collect();
+        }).map(|s| (*s, self.rate_key(s, gpu, language, gpu && COHERE.contains(&language) && self.fast_way().is_some_and(|n| n > 0.0)))).collect();
         // The first time, older transcripts tell how fast this computer is.
         let old = self.store.list().into_iter().filter(|m| !m.word && m.ms > 180_000).take(3).filter_map(|m| self.store.get(&m.id).ok()).find(|d| d.seconds > 5.0);
         let scale = old.map(|d| d.seconds as f64 / (d.ms as f64 / 1000.0) / crate::eta::Plan::whole());
         *self.plan.lock().unwrap() = Some((Instant::now(), crate::eta::Plan::new(&steps, self.store.rates(), scale)));
     }
-    fn rate_key(&self, step: &str, gpu: bool, language: &str) -> String {
+    fn rate_key(&self, step: &str, gpu: bool, language: &str, fast: bool) -> String {
         let how = if gpu { "card" } else { "processor" };
         match step {
             "sound" => "sound".into(),
-            "words" => format!("words/{how}/{}{}", if COHERE.contains(&language) { "cohere" } else { "whisper" }, if self.store.settings().check { 2 } else { 1 }),
+            "words" => format!("words/{how}{}/{}{}", if fast { "+" } else { "" }, if COHERE.contains(&language) { "cohere" } else { "whisper" }, if self.store.settings().check { 2 } else { 1 }),
             s => format!("{s}/{how}"),
         }
     }
@@ -572,7 +635,9 @@ impl App {
             a.shell.awake(false);
             *a.child.lock().unwrap() = None;
             let plan = a.plan.lock().unwrap().take();
-            if let (Ok(()), Some((t, p))) = (&r, plan) {
+            if let (Ok(()), Some((t, mut p))) = (&r, plan) {
+                let kind = a.job.lock().unwrap().kind.clone();
+                a.log(&format!("{kind}: {}", p.told(t.elapsed().as_secs_f64())));
                 a.store.set_rates(&p.learn(t.elapsed().as_secs_f64()));
             }
             a.set(|j| match r {
@@ -722,15 +787,29 @@ impl App {
             gpu: false,
             threads: (cores / 2).clamp(2, 8) as i32,
             rows,
+            fast: None,
+            speed: false,
         };
         let gpu = s.gpu && self.engine(true).is_file();
-        let mut note = None;
-        for g in if gpu { vec![true, false] } else { vec![false] } {
-            t.gpu = g;
+        let fast = if gpu && cohere && t.rows.is_none() { self.fast_way() } else { None };
+        let mut ways = vec![(false, None)];
+        if gpu {
+            ways.insert(0, (true, None));
+        }
+        if fast.is_some() {
+            ways.insert(0, (true, fast));
+        }
+        let (mut note, mut blame) = (None, None);
+        for (g, f) in ways {
+            (t.gpu, t.fast) = (g, f);
             t.engine = self.engine(g);
-            self.plan(|p, _| ["words", "speakers", "check", "voices"].iter().for_each(|s| p.key(s, self.rate_key(s, g, language))));
+            self.plan(|p, _| ["words", "speakers", "check", "voices"].iter().for_each(|s| p.key(s, self.rate_key(s, g, language, f.is_some()))));
             match self.run_worker(id, &t) {
                 Ok(()) => {
+                    // One at a time worked where several at once did not.
+                    if let (true, Some(why)) = (g, blame.take()) {
+                        self.fast_seen(&json!({"near": null, "why": why}));
+                    }
                     let mut o: Outcome = std::fs::read(&t.out).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The finished transcript could not be read")?;
                     let _ = std::fs::remove_file(&t.out);
                     o.notes.extend(note);
@@ -741,12 +820,51 @@ impl App {
                     if !g {
                         return Err(e);
                     }
+                    self.set(|j| {
+                        j.text.clear();
+                        j.note.clear();
+                    });
+                    if f.is_some() {
+                        blame = Some(e);
+                        continue;
+                    }
                     note = Some(format!("The graphics card could not finish, so the processor was used instead. {e}"));
-                    self.set(|j| j.text.clear());
                 }
             }
         }
         unreachable!()
+    }
+
+    /// The test recording both ways, to show what it saves on this card.
+    fn speed(self: &Arc<Self>) -> R<Value> {
+        if self.fast_way().is_none() && !self.fast_state()["here"].as_bool().unwrap_or(false) {
+            return Err("This needs a graphics card and the speech to text file.".into());
+        }
+        let src = self.home.join("engine").join("speedtest.ogg");
+        if !src.is_file() {
+            return Err("The test recording is missing. Install Verbatim again.".into());
+        }
+        self.launch("speed", "Speed test", "speed", move |a| {
+            a.stage("speed", -1.0);
+            let (wav, listen) = (a.sound("speed", "wav"), a.sound("speed", "m4a"));
+            let ff = a.tool("ffmpeg");
+            let info = media::probe(&ff, &src)?;
+            media::extract(&ff, &src, &wav, &listen, &info, |c| {
+                let c = Arc::new(Mutex::new(c));
+                *a.child.lock().unwrap() = Some(c.clone());
+                c
+            }, |_| ())?;
+            let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+            let t = Task { wav: wav.clone(), out: a.sound("speed", "result"), engine: a.engine(true), main_model: a.models.path("words").ok_or("The speech to text file is missing.")?, language: "en".into(), reread: true, threads: (cores / 2).clamp(2, 8) as i32, gpu: true, speed: true, ..Default::default() };
+            let r = a.run_worker("speed", &t);
+            for f in [&wav, &listen] {
+                let _ = std::fs::remove_file(f);
+            }
+            if let (Err(e), Ok(())) = (&r, a.check()) {
+                a.fast_seen(&json!({"near": null, "why": e}));
+            }
+            r
+        })
     }
 
     fn run_worker(&self, id: &str, t: &Task) -> R<()> {
@@ -758,6 +876,8 @@ impl App {
             }
         }, |v| match v["t"].as_str() {
             Some("stage") => self.stage(v["stage"].as_str().unwrap_or(""), v["p"].as_f64().unwrap_or(0.0) as f32),
+            Some("trying") => self.set(|j| j.note = "Comparing once with a faster way. It is only used if every word is the same.".into()),
+            Some("fast") => self.fast_seen(v),
             _ => self.set(|j| j.text.push(json!({"at": v["at"], "text": v["text"]}))),
         });
         self.check()?;
@@ -948,7 +1068,7 @@ impl App {
         for g in if gpu { vec![true, false] } else { vec![false] } {
             t.gpu = g;
             t.engine = self.engine(g);
-            self.plan(|p, _| p.key("second", self.rate_key("second", g, language)));
+            self.plan(|p, _| p.key("second", self.rate_key("second", g, language, false)));
             r = self.run_worker(id, &t);
             self.check()?;
             if r.is_ok() {
@@ -1004,6 +1124,7 @@ impl App {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         Some(match r {
             Ok(_) => {
+                self.paper(&d.id, &p, out);
                 *self.exported.lock().unwrap() = Some(p);
                 Ok(json!({"saved": name, "over": true}))
             }
@@ -1013,7 +1134,45 @@ impl App {
             }
         })
     }
+    /// Remember the file as it is now, to know later what was changed in it.
+    fn paper(&self, id: &str, p: &Path, b: &[u8]) {
+        if let (Some(stamp), Ok(t)) = (crate::back::stamp(p), crate::back::read(b.to_vec(), &self.store.settings().houses)) {
+            let _ = self.store.set_paper(id, &crate::back::Paper { stamp, toks: t, left: 0 });
+        }
+    }
+    /// Changes made in Word. Without `doc` it only says whether the file is another one than before.
+    /// With it, the lines with those changes. `took` says they were used.
+    pub fn word_back(&self, b: &Value) -> R<Value> {
+        let id = b["id"].as_str().unwrap_or("");
+        let p = PathBuf::from(self.store.seat(id).file);
+        let (Some(was), Some(stamp)) = (self.store.paper(id), crate::back::stamp(&p)) else { return Ok(json!({"new": false})) };
+        if was.stamp == stamp {
+            return Ok(json!({"new": false, "left": was.left}));
+        }
+        if b["doc"].is_null() && b["took"].is_null() {
+            return Ok(json!({"new": true, "left": was.left}));
+        }
+        // Word may still be writing. Then it is looked at again a moment later.
+        let houses = self.store.settings().houses;
+        let Ok(now) = std::fs::read(&p).map_err(|e| e.to_string()).and_then(|x| crate::back::read(x, &houses)) else { return Ok(json!({"new": false, "left": was.left})) };
+        if crate::back::stamp(&p).as_ref() != Some(&stamp) {
+            return Ok(json!({"new": false, "left": was.left}));
+        }
+        if let Some(took) = b["took"].as_str() {
+            if took == stamp {
+                let left = was.left + b["left"].as_u64().unwrap_or(0) as usize;
+                self.store.set_paper(id, &crate::back::Paper { stamp, toks: now, left })?;
+            }
+            return Ok(json!({}));
+        }
+        let mut d: Doc = serde_json::from_value(b["doc"].clone()).map_err(|e| e.to_string())?;
+        let (n, left) = crate::back::merge(&was.toks, &now, &mut d.rows, &mut d.speakers);
+        Ok(json!({"new": true, "rows": d.rows, "speakers": d.speakers, "n": n, "left": left, "stamp": stamp}))
+    }
     fn saved_as(&self, d: &Doc, p: &Path, plain: bool, times: bool) {
+        if let Ok(b) = std::fs::read(p) {
+            self.paper(&d.id, p, &b);
+        }
         let _ = self.store.set_seat(&d.id, |s| (s.file, s.plain, s.times) = (p.to_string_lossy().into(), plain, times));
     }
     pub fn keep_word(&self, d: &Doc, out: Vec<u8>, again: bool) -> R<Value> {
@@ -1207,6 +1366,7 @@ impl App {
                 return self.keep_word(&d, self.word_bytes(&d)?, b["again"] == json!(true));
             }
             "sample" => return self.start(&json!({"path": self.home.join("Practice conversation.wav"), "language": "en"})),
+            "speed" => return self.speed(),
             "cancel" => {
                 self.stop();
                 json!({})

@@ -1,6 +1,7 @@
 //! The transcriber on its own, for measuring accuracy: `worker --worker task.json`.
 #![allow(dead_code)]
 #[path = "../src/assign.rs"] mod assign;
+#[path = "../src/back.rs"] mod back;
 #[path = "../src/deep.rs"] mod deep;
 #[path = "../src/engine.rs"] mod engine;
 #[path = "../src/media.rs"] mod media;

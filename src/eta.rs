@@ -169,6 +169,11 @@ impl Plan {
         self.shown = total.map(|t| (now, t)).or(self.shown);
         (v, total)
     }
+    /// What each step took, for the log.
+    pub fn told(&mut self, now: f64) -> String {
+        let (cur, since) = (self.cur, self.since);
+        self.steps.iter().enumerate().filter_map(|(i, s)| s.took.or((i == cur).then_some(now - since)).map(|t| format!("{} {:.0} s", s.name, t.max(0.0)))).collect::<Vec<_>>().join(", ")
+    }
     /// The job is done: what was learned. Short recordings say little about long ones.
     pub fn learn(mut self, now: f64) -> Rates {
         self.close(now);

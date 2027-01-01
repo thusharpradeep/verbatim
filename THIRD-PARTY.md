@@ -3,6 +3,7 @@
 | Part | By | Licence |
 |---|---|---|
 | CrispASR 0.8.61 (`engine/*.dll`, `engine/gpu`) | CrispStrobe, with ggml and whisper.cpp | MIT |
+| CrispASR 0.8.61, the part for Cohere Transcribe 2, with our addition (`engine/gpu/words.dll`; the addition is in `words/`) | CrispStrobe and the ggml authors | MIT |
 | whisper.cpp 1.8.3 with our changes (`engine/deep.exe`, `engine/deep-gpu.exe`; the changes are in `deep/`) | ggml-org | MIT |
 | ONNX Runtime 1.32.0 | Microsoft | MIT |
 | Edge-Punct-Casing (`assets/punct`, built into the program): the files of `sherpa-onnx-online-punct-en-2024-08-06` from the "punctuation-models" release of k2-fsa/sherpa-onnx | its authors, converted by k2-fsa | Apache 2.0 |

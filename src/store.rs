@@ -150,10 +150,10 @@ pub fn shape(d: &Doc) -> String {
         if r.open() > 0 {
             let kind = |k: &str| match k { "who" => 'p', "stop" => 's', _ => 'w' };
             for a in r.alts.iter().filter(|a| !a.done && matches!(a.kind.as_str(), "ask" | "who" | "stop")) {
-                left[at(a.s)] = kind(&a.kind);
+                left[at(a.s)] = if a.kind == "ask" && a.n == 0 { 'm' } else { kind(&a.kind) };
             }
             if r.flags.iter().any(|f| f != "ask") {
-                left[at(r.s)] = if r.flags.iter().all(|f| matches!(f.as_str(), "ask" | "speaker" | "overlap")) { 'p' } else { 'w' };
+                left[at(r.s)] = if r.flags.iter().all(|f| matches!(f.as_str(), "ask" | "speaker" | "overlap")) { 'p' } else if r.flags.iter().any(|f| f == "new") { 'm' } else { 'w' };
             }
         }
     }
@@ -320,6 +320,13 @@ impl Store {
     pub fn set_word(&self, id: &str, b: &[u8]) -> Result<(), String> {
         std::fs::write(self.extra(id, "word")?, lock(b)?).map_err(|e| e.to_string())
     }
+    /// The Word file it was saved as, as it was last written or read.
+    pub fn paper(&self, id: &str) -> Option<crate::back::Paper> {
+        self.read(&self.extra(id, "paper").ok()?).ok()
+    }
+    pub fn set_paper(&self, id: &str, p: &crate::back::Paper) -> Result<(), String> {
+        self.write(&self.extra(id, "paper")?, p)
+    }
     /// Who speaks when, as Nemotron heard it. Kept so the deep check need not work it out again.
     pub fn turns(&self, id: &str) -> Option<Vec<crate::engine::Turn>> {
         self.read(&self.extra(id, "turns").ok()?).ok()
@@ -342,6 +349,7 @@ impl Store {
         let _ = self.set_found(id, None);
         let _ = std::fs::remove_file(self.extra(id, "turns")?);
         let _ = std::fs::remove_file(self.extra(id, "word")?);
+        let _ = std::fs::remove_file(self.extra(id, "paper")?);
         std::fs::remove_file(self.path(id)?).map_err(|e| e.to_string())?;
         let mut l = self.listed();
         l.retain(|m| m.id != id);

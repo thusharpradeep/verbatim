@@ -186,11 +186,7 @@ impl Session<'_> {
                     let p = wp(res, i, j);
                     seg.push(Word { t, s: wt0(res, i, j) * 10, e: wt1(res, i, j) * 10, p: if p < 0.0 { 1.0 } else { p } });
                 }
-                if seg.is_empty() {
-                    seg = txt(stext(res, i)).split_whitespace().map(|t| Word { t: t.into(), s: -10, e: -10, p: 1.0 }).collect();
-                }
-                fill_times(&mut seg, a, if b > a { b } else { clip });
-                out.extend(seg);
+                out.extend(finish(seg, &txt(stext(res, i)), a, if b > a { b } else { clip }));
             }
             free(res);
             for w in &mut out {
@@ -198,6 +194,106 @@ impl Session<'_> {
                 w.e += offset;
             }
             Ok(out)
+        }
+    }
+}
+
+/// The words of a stretch of sound, or its text when the model gave no words.
+fn finish(mut seg: Vec<Word>, text: &str, a: i64, b: i64) -> Vec<Word> {
+    if seg.is_empty() {
+        seg = text.split_whitespace().map(|t| Word { t: t.into(), s: -10, e: -10, p: 1.0 }).collect();
+    }
+    fill_times(&mut seg, a, b);
+    seg
+}
+
+/// Reads several clips in one go with the same model (`words/`), for graphics cards. What it gives for
+/// a clip is what `Session::words` gives for it.
+pub struct Fast {
+    lib: Library,
+    h: P,
+}
+/// As many clips as are decoded together.
+pub const TOGETHER: usize = 8;
+impl Fast {
+    pub fn path(engine: &Path) -> std::path::PathBuf {
+        engine.with_file_name(if cfg!(windows) { "words.dll" } else { "libwords.so" })
+    }
+    /// `engine` is the library `Engine::load` was given: both use the parts next to it.
+    pub fn open(engine: &Path, model: &Path, threads: i32, gpu: bool) -> Result<Self, String> {
+        let lib = Engine::load(&Self::path(engine))?.lib;
+        let m = cpath(model)?;
+        unsafe {
+            let open: unsafe extern "C" fn(*const c_char, c_int, c_int) -> P = *lib.get(b"words_open").map_err(|e| e.to_string())?;
+            let h = open(m.as_ptr(), threads, gpu as c_int);
+            if h.is_null() {
+                return Err(format!("The model could not be opened: {}", model.display()));
+            }
+            Ok(Fast { lib, h })
+        }
+    }
+    fn call<T: Copy>(&self, name: &str) -> Result<T, String> {
+        unsafe { self.lib.get::<T>(name.as_bytes()).map(|s| *s).map_err(|e| e.to_string()) }
+    }
+    fn lists(clips: &[Vec<f32>]) -> (Vec<*const c_float>, Vec<c_int>) {
+        (clips.iter().map(|c| c.as_ptr()).collect(), clips.iter().map(|c| c.len() as c_int).collect())
+    }
+    /// A clip where the best word leads by less than this is decoded alone.
+    pub fn near_tie(&self, v: f32) {
+        if let Ok(f) = self.call::<unsafe extern "C" fn(P, c_float)>("words_near_tie") {
+            unsafe { f(self.h, v) }
+        }
+    }
+    /// How many clips were decoded alone because of that.
+    pub fn alone(&self) -> i32 {
+        self.call::<unsafe extern "C" fn(P) -> c_int>("words_alone").map_or(0, |f| unsafe { f(self.h) })
+    }
+    /// How much such a lead changes at most when these clips are decoded together.
+    pub fn rounding(&self, clips: &[Vec<f32>], lang: Option<&str>) -> Option<f32> {
+        let l = lang.map(|l| CString::new(l).unwrap());
+        let (p, n) = Self::lists(clips);
+        let f: unsafe extern "C" fn(P, *const *const c_float, *const c_int, c_int, *const c_char) -> c_float = self.call("words_rounding").ok()?;
+        let v = unsafe { f(self.h, p.as_ptr(), n.as_ptr(), clips.len() as c_int, l.as_ref().map_or(std::ptr::null(), |c| c.as_ptr())) };
+        (v >= 0.0).then_some(v)
+    }
+    /// The words of each clip, with times from its own start. `tick` hears how many were listened to.
+    pub fn read(&self, clips: &[Vec<f32>], lang: Option<&str>, mut tick: &mut dyn FnMut(usize)) -> Result<Vec<Vec<Word>>, String> {
+        type Tick<'a> = &'a mut dyn FnMut(usize);
+        unsafe extern "C" fn on(ud: *mut c_void, n: c_int) {
+            (*(ud as *mut Tick))(n as usize)
+        }
+        let l = lang.map(|l| CString::new(l).unwrap());
+        let (p, n) = Self::lists(clips);
+        let f: unsafe extern "C" fn(P, *const *const c_float, *const c_int, c_int, *const c_char, unsafe extern "C" fn(*mut c_void, c_int), *mut c_void) -> *mut c_char = self.call("words_read")?;
+        let free: unsafe extern "C" fn(*mut c_char) = self.call("words_free")?;
+        let all = unsafe {
+            let r = f(self.h, p.as_ptr(), n.as_ptr(), clips.len() as c_int, l.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()), on, &mut tick as *mut Tick as *mut c_void);
+            if r.is_null() {
+                return Err("The speech model could not read these parts together".into());
+            }
+            let s = CStr::from_ptr(r).to_string_lossy().into_owned();
+            free(r);
+            s
+        };
+        let out: Vec<Vec<Word>> = all.split_terminator('\u{1d}').zip(clips).map(|(c, pcm)| {
+            let clip = pcm.len() as i64 / 16;
+            let mut parts = c.split('\u{1e}');
+            let text = parts.next().unwrap_or("").trim();
+            let seg = parts.filter_map(|w| {
+                let mut f = w.splitn(3, '\u{1f}');
+                let (s, e) = (f.next()?.parse::<i64>().ok()?, f.next()?.parse::<i64>().ok()?);
+                Some(Word { s: s * 10, e: e * 10, t: f.next()?.trim().to_string(), p: 1.0 })
+            }).filter(|w| !w.t.is_empty()).collect();
+            let end = (pcm.len() as i64 * 100 / 16000 * 10).min(clip);
+            finish(seg, text, 0, if end > 0 { end } else { clip })
+        }).collect();
+        if out.len() == clips.len() { Ok(out) } else { Err("The speech model lost a part".into()) }
+    }
+}
+impl Drop for Fast {
+    fn drop(&mut self) {
+        if let Ok(f) = self.call::<unsafe extern "C" fn(P)>("words_close") {
+            unsafe { f(self.h) }
         }
     }
 }
