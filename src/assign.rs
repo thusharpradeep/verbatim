@@ -67,6 +67,11 @@ impl Row {
     pub fn counts(&self) -> bool {
         self.done || !self.flags.iter().any(|f| f == "new")
     }
+    /// All questions of this line, answered or not.
+    pub fn all(&self) -> usize {
+        let n = self.alts.iter().filter(|a| matches!(a.kind.as_str(), "ask" | "who" | "stop")).count();
+        n + (self.flags.iter().any(|f| f != "ask") || n == 0 && !self.flags.is_empty()) as usize
+    }
     /// Questions left in this line, as the interface counts them.
     pub fn open(&self) -> usize {
         if self.done || self.flags.is_empty() { 0 } else { (self.alts.iter().filter(|a| matches!(a.kind.as_str(), "ask" | "who" | "stop") && !a.done).count() + self.flags.iter().any(|f| f != "ask") as usize).max(1) }

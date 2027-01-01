@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.2.1. Verbatim runs on Windows 10 and 11.
+For version 1.3.0. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 

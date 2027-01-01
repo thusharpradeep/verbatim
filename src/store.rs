@@ -76,6 +76,9 @@ pub struct Meta {
     pub ms: i64,
     pub updated: u64,
     pub review: usize,
+    /// All corrections, answered or not.
+    #[serde(default)]
+    pub total: usize,
     pub speakers: usize,
     #[serde(default)]
     pub word: bool,
@@ -197,7 +200,7 @@ impl Store {
         self.read(&self.dir.join("index.vbt")).unwrap_or_default()
     }
     fn meta(d: &Doc) -> Meta {
-        Meta { id: d.id.clone(), src: d.src.clone(), name: d.name.clone(), ms: d.ms, updated: d.updated, review: d.to_review(), speakers: d.speakers.len(), word: d.word.is_some() }
+        Meta { id: d.id.clone(), src: d.src.clone(), name: d.name.clone(), ms: d.ms, updated: d.updated, review: d.to_review(), total: d.rows.iter().map(Row::all).sum(), speakers: d.speakers.len(), word: d.word.is_some() }
     }
     /// The list before it is written again. If it cannot be read, it is made from the transcripts,
     /// so that none of them is forgotten.
