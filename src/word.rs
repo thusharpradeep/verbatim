@@ -1,6 +1,7 @@
 //! Reads a Word transcript and writes a corrected copy. Only the words that changed are touched:
 //! fonts, layout, headers, tables and everything else in the file stay byte for byte as they were.
 use crate::store::Doc;
+use crate::style::{self, House};
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
 
@@ -313,10 +314,26 @@ impl File {
     /// Replace pieces of a paragraph's text. New words take the look of the words they replace.
     fn edit(&self, p: &Para, edits: &[(usize, usize, String)]) -> Vec<((usize, usize), String)> {
         let mut text: Vec<String> = p.nodes.iter().map(|n| n.text.clone()).collect();
+        let mut out = vec![];
+        // The look of raised letters, if this piece is that.
+        let high = |n: &Node| {
+            let x = &self.xml[..n.tag.0];
+            let x = &x[x.rfind("<w:r>").max(x.rfind("<w:r "))?..];
+            let look = &x[x.find("<w:rPr>")?..x.rfind("</w:rPr>")? + 8];
+            look.contains("\"superscript\"").then_some(look)
+        };
         for (a, b, new) in edits.iter().rev() {
             let (a, b) = (*a, *b);
             let holds = |n: &Node| if a == b { n.at < a && a <= n.at + n.text.len() } else { n.at <= a && a < n.at + n.text.len() };
             let home = p.nodes.iter().position(holds).or_else(|| p.nodes.iter().position(|n| n.at <= a && a <= n.at + n.text.len())).or_else(|| p.nodes.iter().rposition(|n| n.at <= a)).or((!p.nodes.is_empty()).then_some(0));
+            // Words put after "1st" are not raised like its letters.
+            if let Some(n) = home.map(|i| &p.nodes[i]).filter(|n| a == b && a == n.at + n.text.len()) {
+                if let Some(look) = high(n) {
+                    let e = n.body.1 + "</w:t>".len();
+                    out.push(((e, e), format!("</w:r><w:r>{}<w:t xml:space=\"preserve\">{}</w:t></w:r><w:r>{look}", look.replace("<w:vertAlign w:val=\"superscript\"/>", ""), encode(new))));
+                    continue;
+                }
+            }
             for (i, n) in p.nodes.iter().enumerate().rev() {
                 // Edits run from the back, so positions up to `b` still hold.
                 let (x, y) = (a.clamp(n.at, n.at + n.text.len()) - n.at, b.clamp(n.at, n.at + n.text.len()) - n.at);
@@ -328,7 +345,6 @@ impl File {
                 }
             }
         }
-        let mut out = vec![];
         for (n, t) in p.nodes.iter().zip(text) {
             if t != n.text {
                 let tag = &self.xml[n.tag.0..n.tag.1];
@@ -339,6 +355,20 @@ impl File {
         out
     }
 
+    /// Line and page breaks among the words of a paragraph, and the end of a section: a copy has none.
+    fn breaks(&self, p: &Para, all: bool) -> Vec<((usize, usize), String)> {
+        let from = if all { p.span.0 } else { p.nodes.iter().find(|n| n.at + n.text.len() > p.from).map_or(p.span.1, |n| n.tag.0) };
+        let mut v = vec![];
+        for (open, close, at) in [("<w:br", ">", from), ("<w:cr", ">", from), ("<w:sectPr", "</w:sectPr>", p.span.0)] {
+            let mut i = at;
+            while let Some(a) = self.xml[i..p.span.1].find(open).map(|k| i + k) {
+                let Some(b) = self.xml[a..p.span.1].find(close).map(|k| a + k + close.len()) else { break };
+                v.push(((a, b), String::new()));
+                i = b;
+            }
+        }
+        v
+    }
     /// The paragraph `like` again, with other words.
     fn copy(&self, like: &Para, text: &str, name: Option<&str>) -> String {
         let mut e = vec![];
@@ -348,6 +378,7 @@ impl File {
         e.push((like.from, like.text.len(), text.to_string()));
         let mut x = self.xml[like.span.0..like.span.1].to_string();
         let mut c = self.edit(like, &e);
+        c.extend(self.breaks(like, false));
         c.sort_by_key(|c| c.0);
         for ((a, b), new) in c.into_iter().rev() {
             x.replace_range(a - like.span.0..b - like.span.0, &new);
@@ -356,44 +387,75 @@ impl File {
     }
 
     /// The same document with the words of `d`. Lines nobody confirmed are left as they were.
-    pub fn export(&self, d: &Doc) -> Result<Vec<u8>, String> {
+    pub fn export(&self, d: &Doc, h: &House) -> Result<Vec<u8>, String> {
         let mut out: Vec<((usize, usize), String)> = vec![];
         let name = |i: i32| d.speakers.get(i.max(0) as usize).map(|s| s.name.clone());
         let mut kept = vec![false; self.paras.len()];
-        let rows: Vec<&crate::assign::Row> = d.rows.iter().filter(|r| !(r.flags.iter().any(|f| f == "new") && !r.done)).collect();
+        let rows: Vec<&crate::assign::Row> = d.rows.iter().filter(|r| r.counts()).collect();
+        let mut first = usize::MAX;
+        // Whom a reader takes the next line without a name to be.
+        let mut said: Option<String> = None;
         for (n, r) in rows.iter().enumerate() {
+            let mut text = style::paragraphs(&r.text, h);
             let own = r.p.filter(|&p| p < self.paras.len() && !kept[p]);
             if let Some(p) = own {
                 kept[p] = true;
                 let q = &self.paras[p];
+                first = first.min(q.label.map_or(q.span.0, |l| self.paras[l.0].span.0.min(q.span.0)));
+                if q.section || q.nodes.is_empty() || q.text[q.from..].contains('\n') {
+                    // A section ends in this paragraph: it must stay the last one.
+                    text = vec![text.join("  ")];
+                }
                 let mut e = vec![];
                 let (was, now) = (q.speaker.clone(), name(r.spk));
-                if let (Some(now), true) = (&now, was != now && (was.is_some() || q.label.is_some())) {
-                    match q.label {
-                        Some((lp, a, b)) if lp == p => e.push((a, b, now.clone())),
-                        Some((lp, a, b)) => out.extend(self.edit(&self.paras[lp], &[(a, b, now.clone())])),
-                        None => e.push((q.from, q.from, format!("{now}: "))),
+                match (&now, q.label) {
+                    (Some(now), Some((lp, a, b))) if was.as_ref() != Some(now) => {
+                        if lp == p { e.push((a, b, now.clone())) } else { out.extend(self.edit(&self.paras[lp], &[(a, b, now.clone())])) }
                     }
+                    (Some(now), None) if was.is_some() && said.as_ref().or(was.as_ref()) != Some(now) => e.push((q.from, q.from, format!("{now}: "))),
+                    _ => {}
                 }
-                e.extend(changes(&q.text, q.from, &r.text));
+                said = now;
+                e.extend(changes(&q.text, q.from, &text[0]));
                 out.extend(self.edit(q, &e));
+                // An empty line between paragraphs is the file's spacing.
+                let gap = self.paras.get(p + 1).filter(|g| g.text.trim().is_empty() && !g.table && !q.table && !g.section && g.span.0 - q.span.1 < 9).map(|g| once(self.xml[g.span.0..g.span.1].to_string())).unwrap_or_default();
+                for t in &text[1..] {
+                    out.push(((q.span.1, q.span.1), format!("{gap}{}", self.more(q, t))));
+                }
                 continue;
             }
             // A line the file did not have: written like the nearest line of the same person.
-            let near = |same: bool| {
-                let fits = |x: &&&crate::assign::Row| x.p.is_some_and(|p| p < self.paras.len() && self.paras[p].label.map_or(!same, |l| l.0 == p)) && (!same || x.spk == r.spk);
-                rows[..n].iter().rev().find(fits).or_else(|| rows[n + 1..].iter().find(fits))
+            let near = |ok: &dyn Fn(&crate::assign::Row, usize) -> bool| {
+                let fits = |x: &&&crate::assign::Row| x.p.is_some_and(|p| p < self.paras.len() && ok(x, p));
+                rows[..n].iter().rev().find(fits).or_else(|| rows[n + 1..].iter().find(fits)).and_then(|x| x.p)
             };
-            let Some(like) = near(true).or_else(|| near(false)).and_then(|x| x.p) else { continue };
+            let own = |p: usize| self.paras[p].label.is_some_and(|l| l.0 == p);
+            let Some(like) = near(&|x, p| x.spk == r.spk && own(p)).or_else(|| near(&|_, p| own(p))).or_else(|| near(&|x, p| x.spk == r.spk && self.paras[p].label.is_some())).or_else(|| near(&|_, p| self.paras[p].label.is_some())).or_else(|| near(&|_, _| true)) else { continue };
             let after = rows[..n].iter().rev().find_map(|x| x.p.filter(|&p| p < self.paras.len()));
             let q = &self.paras[like];
-            let who = name(r.spk).filter(|n| Some(n) != q.speaker.as_ref());
-            let new = self.copy(q, &r.text, who.as_deref());
-            let at = after.map_or(self.paras[like].span.0, |p| self.paras[p].span.1);
-            out.push(((at, at), new));
+            let now = name(r.spk).unwrap_or_default();
+            // The name stands in its own paragraph, or in another cell of the table row.
+            let apart = q.label.filter(|l| l.0 != like).map(|l| &self.paras[l.0]);
+            let cells = apart.is_some_and(|l| l.tr.is_some() && l.tr == q.tr);
+            // The same person going on in a line of their own needs no name.
+            let goes_on = said.as_ref() == Some(&now) && !(cells && rows[n - 1].p.is_none());
+            let at = match after {
+                Some(p) => self.paras[p].tr.filter(|_| cells && !goes_on).map_or(self.paras[p].span.1, |t| t.1),
+                None => apart.map_or(q.span.0, |l| if cells { q.tr.unwrap().0 } else { l.span.0.min(q.span.0) }),
+            };
+            first = first.min(at);
+            let new: Vec<String> = if goes_on { text.iter().map(|t| self.more(q, t)).collect() } else if apart.is_some() { self.turn(like, &now, &text) } else {
+                let head = if q.label.is_none() && !now.is_empty() { format!("{now}: {}", text[0]) } else { text[0].clone() };
+                let who = Some(now.as_str()).filter(|n| Some(*n) != q.speaker.as_deref());
+                std::iter::once(self.copy(q, &head, who)).chain(text[1..].iter().map(|t| self.more(q, t))).collect()
+            };
+            out.extend(new.into_iter().map(|t| ((at, at), t)));
+            said = Some(now);
         }
         for (i, p) in self.paras.iter().enumerate() {
             if p.spoken && !kept[i] && d.parts.contains(&(i as u32)) {
+                first = first.min(p.span.0);
                 if p.table || p.section || p.label.map_or(true, |l| l.0 != i) && p.label.is_some() {
                     out.extend(self.edit(p, &[(p.from, p.text.len(), String::new())]));
                 } else {
@@ -409,7 +471,29 @@ impl File {
             let ((a, b), new) = &out[i];
             xml.replace_range(*a..*b, new);
         }
+        // Nothing before the first line changed, so that place is still the same.
+        if first < xml.len() {
+            let t = raise(&xml[first..]);
+            xml.replace_range(first.., &t);
+        }
         self.pack(&xml)
+    }
+
+    /// The paragraph `like` again without its name: the same person goes on.
+    fn more(&self, like: &Para, text: &str) -> String {
+        let mut e = vec![];
+        if like.from > 0 {
+            e.push((0, like.from, String::new()));
+        }
+        e.push((like.from, like.text.len(), text.to_string()));
+        let mut x = self.xml[like.span.0..like.span.1].to_string();
+        let mut c = self.edit(like, &e);
+        c.extend(self.breaks(like, true));
+        c.sort_by_key(|c| c.0);
+        for ((a, b), new) in c.into_iter().rev() {
+            x.replace_range(a - like.span.0..b - like.span.0, &new);
+        }
+        once(x)
     }
 
     /// The same file with another main document.
@@ -528,8 +612,9 @@ impl File {
         self.paras.iter().enumerate().map(|(i, p)| (i, p.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect())).collect()
     }
 
-    /// One turn, written like the sample line.
-    fn turn(&self, like: usize, name: &str, text: &str) -> String {
+    /// One turn in paragraphs, written like the sample line.
+    fn turn(&self, like: usize, name: &str, texts: &[String]) -> Vec<String> {
+        let text = texts[0].as_str();
         let p = &self.paras[like];
         let Some((lp, a, b)) = p.label else {
             // No sample with a name: use the look of this line, and write "NAME:<tab>words".
@@ -537,10 +622,14 @@ impl File {
             let take = |open: &str, close: &str| x.find(open).and_then(|i| x[i..].find(close).map(|j| x[i..i + j + close.len()].to_string())).unwrap_or_default();
             let (pp, rp) = (take("<w:pPr>", "</w:pPr>"), x.find("<w:r>").or(x.find("<w:r ")).map_or(String::new(), |i| x[i..].find("<w:rPr>").and_then(|k| x[i + k..].find("</w:rPr>").map(|j| x[i + k..i + k + j + 8].to_string())).unwrap_or_default()));
             let pp = match (pp.find("<w:sectPr"), pp.find("</w:sectPr>")) { (Some(i), Some(j)) => pp[..i].to_string() + &pp[j + 11..], _ => pp };
-            return format!("<w:p>{pp}<w:r>{rp}<w:t xml:space=\"preserve\">{}:</w:t></w:r><w:r>{rp}<w:tab/></w:r><w:r>{rp}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", encode(name), encode(text));
+            let mut v = vec![format!("<w:p>{pp}<w:r>{rp}<w:t xml:space=\"preserve\">{}:</w:t></w:r><w:r>{rp}<w:tab/></w:r><w:r>{rp}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", encode(name), encode(text))];
+            v.extend(texts[1..].iter().map(|t| format!("<w:p>{pp}<w:r>{rp}<w:tab/></w:r><w:r>{rp}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", encode(t))));
+            return v;
         };
         if lp == like {
-            return self.copy(p, text, Some(name));
+            let mut v = vec![self.copy(p, text, Some(name))];
+            v.extend(texts[1..].iter().map(|t| self.more(p, t)));
+            return v;
         }
         // The name stands in its own paragraph, or in another cell of the same table row.
         let h = &self.paras[lp];
@@ -550,6 +639,7 @@ impl File {
         };
         let mut c = self.edit(h, &[(a, b, name.to_string())]);
         c.extend(self.edit(p, &[(p.from, p.text.len(), text.to_string())]));
+        c.push(((p.span.1, p.span.1), texts[1..].iter().map(|t| self.more(p, t)).collect()));
         // Other cells of the row (a time, a number) are left empty.
         for q in self.paras.iter().filter(|q| q.span.0 >= from && q.span.1 <= to && q.span != h.span && q.span != p.span) {
             c.extend(self.edit(q, &[(0, q.text.len(), String::new())]));
@@ -559,37 +649,38 @@ impl File {
         for ((i, j), new) in c.into_iter().rev() {
             x.replace_range(i - from..j - from, &new);
         }
-        once(x)
+        vec![once(x)]
     }
 
     /// The template with the transcript in place of its sample lines.
-    pub fn fill(&self, plan: &Plan, d: &Doc) -> Result<Vec<u8>, String> {
+    pub fn fill(&self, plan: &Plan, d: &Doc, h: &House) -> Result<Vec<u8>, String> {
         let n = self.paras.len();
         if plan.first >= n || plan.last >= n || plan.first > plan.last {
             return Err("The template has changed. Choose it again.".into());
         }
         let name = |i: i32| d.speakers.get(i.max(0) as usize).map_or("Unknown", |s| s.name.as_str());
-        let mut turns: Vec<(i32, String)> = vec![];
-        for r in d.rows.iter().filter(|r| !(r.flags.iter().any(|f| f == "new") && !r.done)) {
-            match turns.last_mut() {
-                // One person going on is one paragraph.
-                Some(t) if t.0 == r.spk => {
-                    t.1.push(' ');
-                    t.1 += &r.text;
-                }
-                _ => turns.push((r.spk, r.text.clone())),
+        let mut turns: Vec<(i32, Vec<String>)> = vec![];
+        for p in style::pieces(d, h) {
+            if p.first {
+                turns.push((p.spk, vec![]));
             }
+            turns.last_mut().unwrap().1.push(p.text);
         }
         // Empty lines between the samples are the template's spacing.
         let a = plan.ask.unwrap_or(plan.first);
         let gap: String = (a + 1..=plan.last).take_while(|&i| self.paras[i].text.trim().is_empty() && self.paras[i].tr.is_none()).map(|i| once(self.xml[self.paras[i].span.0..self.paras[i].span.1].to_string())).collect();
-        let body: Vec<String> = turns.iter().map(|(s, t)| {
+        let body: Vec<String> = turns.iter().flat_map(|(s, t)| {
             let who = name(*s);
             let like = if asks(who) { plan.ask.or(plan.tell) } else { plan.tell.or(plan.ask) }.unwrap_or(plan.first);
             self.turn(like, who, t)
         }).collect();
         let (f, l) = (&self.paras[plan.first], &self.paras[plan.last]);
-        let (from, to) = (f.tr.map_or(f.span.0, |t| t.0), l.tr.map_or(l.span.1, |t| t.1));
+        if f.table != l.table {
+            return Err("Choose lines of the template that are all in the table, or all outside it.".into());
+        }
+        // Whole table rows are replaced only where name and words have their own cells.
+        let cells = [plan.ask, plan.tell].into_iter().flatten().any(|i| self.paras[i].label.is_some_and(|x| x.0 != i && self.paras[x.0].tr.is_some() && self.paras[x.0].tr == self.paras[i].tr));
+        let (from, to) = if cells { (f.tr.map_or(f.span.0, |t| t.0), l.tr.map_or(l.span.1, |t| t.1)) } else { (f.span.0, l.span.1) };
         let mut xml = self.xml.clone();
         // A section break kept in one of the sample lines must survive.
         let sect: String = (plan.first..=plan.last).filter(|&i| self.paras[i].section).filter_map(|i| {
@@ -597,7 +688,7 @@ impl File {
             let (a, b) = (x.find("<w:sectPr")?, x.find("</w:sectPr>")? + 11);
             Some(format!("<w:p><w:pPr>{}</w:pPr></w:p>", &x[a..b]))
         }).collect();
-        xml.replace_range(from..to, &(body.join(&gap) + &sect));
+        xml.replace_range(from..to, &(raise(&body.join(&gap)) + &sect));
         self.pack(&xml)
     }
 }
@@ -615,9 +706,11 @@ fn once(mut x: String) -> String {
 
 /// The smallest edits that turn the speech in `old` (from `from` on) into `new`, word by word, so
 /// double spaces and line breaks between unchanged words survive.
+/// Where `new` has two spaces after a sentence, `old` gets them.
 fn changes(old: &str, from: usize, new: &str) -> Vec<(usize, usize, String)> {
     let a: Vec<(usize, usize)> = tokens(old, from);
-    let b: Vec<&str> = new.split_whitespace().collect();
+    let bt = tokens(new, 0);
+    let b: Vec<&str> = bt.iter().map(|&(x, y)| &new[x..y]).collect();
     let t = |i: usize| &old[a[i].0..a[i].1];
     let mut lo = 0;
     while lo < a.len() && lo < b.len() && t(lo) == b[lo] {
@@ -650,30 +743,86 @@ fn changes(old: &str, from: usize, new: &str) -> Vec<(usize, usize, String)> {
             }
         }
     }
+    // Gaps in front of words that stay.
+    let mut gaps = vec![];
+    for (x, y) in (0..lo).map(|i| (i, i)).chain(pairs.iter().copied()).chain((0..hi).map(|i| (a.len() - hi + i, b.len() - hi + i))) {
+        if x == 0 || y == 0 {
+            continue;
+        }
+        let (was, now) = (&old[a[x - 1].1..a[x].0], &new[bt[y - 1].1..bt[y].0]);
+        if was == " " && now == "  " {
+            gaps.push((a[x].0, a[x].0, " ".to_string()));
+        } else if was == "  " && now == " " && style::ends(t(x - 1), Some(t(x))) && t(x - 1) != b[y - 1] {
+            gaps.push((a[x - 1].1, a[x - 1].1 + 1, String::new()));
+        }
+    }
     pairs.push((a.len() - hi, b.len() - hi));
     let mut out = vec![];
     let (mut i, mut j) = (lo, lo);
     for (x, y) in pairs {
-        let text = b[j..y].join(" ");
+        let text = if y > j { &new[bt[j].0..bt[y - 1].1] } else { "" };
         if x > i {
             let (mut s, mut e) = (a[i].0, a[x - 1].1);
             if text.is_empty() {
                 // Take one of the two gaps along with the removed words.
                 if i > 0 { s = a[i - 1].1 } else if x < a.len() { e = a[x].0 }
             }
-            out.push((s, e, text));
+            if i > 0 && j > 0 && y > j && &old[a[i - 1].1..a[i].0] == " " && &new[bt[j - 1].1..bt[j].0] == "  " {
+                gaps.push((a[i].0, a[i].0, " ".to_string()));
+            }
+            out.push((s, e, text.to_string()));
         } else if y > j {
             if i > 0 {
-                out.push((a[i - 1].1, a[i - 1].1, format!(" {text}")));
+                out.push((a[i - 1].1, a[i - 1].1, format!("{}{text}", &new[bt[j - 1].1..bt[j].0])));
             } else {
                 let s = a.first().map_or(old.len(), |t| t.0);
-                out.push((s, s, format!("{text}{}", if a.is_empty() { "" } else { " " })));
+                out.push((s, s, format!("{text}{}", if a.is_empty() { "" } else { &new[bt[y - 1].1..bt[y].0] })));
             }
         }
         i = x + 1;
         j = y + 1;
     }
+    // A removed piece may have taken the gap with it.
+    gaps.retain(|g| !out.iter().any(|o| o.0 < o.1 && o.0 <= g.0 && g.0 <= o.1 && o.2.is_empty()));
+    out.extend(gaps);
+    out.sort_by_key(|e| (e.0, e.1));
     out
+}
+/// Raise the letters of 1st and 13th. Each run keeps its look.
+fn raise(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut from = 0;
+    let mut at = 0;
+    while let Some(i) = xml[at..].find("<w:t").map(|i| at + i) {
+        let Some(open) = xml[i..].find('>').map(|k| i + k + 1) else { break };
+        at = open;
+        // Not <w:tab/>, <w:tbl> or an empty one.
+        if !matches!(xml.as_bytes()[i + 4], b' ' | b'>') || xml[..open].ends_with("/>") {
+            continue;
+        }
+        let Some(close) = xml[open..].find("</w:t>").map(|k| open + k) else { break };
+        at = close;
+        let marks = style::raised(&xml[open..close]);
+        let run = xml[..i].rfind("<w:r>").max(xml[..i].rfind("<w:r "));
+        let Some(run) = run.filter(|_| !marks.is_empty()) else { continue };
+        let head = &xml[run..i];
+        let look = head.find("<w:rPr>").and_then(|a| head.rfind("</w:rPr>").map(|b| &head[a + 7..b])).unwrap_or("");
+        if look.contains("w:vertAlign") {
+            continue;
+        }
+        let plain = if look.is_empty() { String::new() } else { format!("<w:rPr>{look}</w:rPr>") };
+        let k = ["<w:rtl", "<w:cs/", "<w:cs ", "<w:em ", "<w:lang", "<w:eastAsianLayout", "<w:specVanish", "<w:oMath", "<w:rPrChange"].iter().filter_map(|t| look.find(t)).min().unwrap_or(look.len());
+        let high = format!("<w:rPr>{}<w:vertAlign w:val=\"superscript\"/>{}</w:rPr>", &look[..k], &look[k..]);
+        out += &xml[from..i];
+        let mut x = open;
+        for (a, b) in marks {
+            out += &format!("<w:t xml:space=\"preserve\">{}</w:t></w:r><w:r>{high}<w:t>{}</w:t></w:r><w:r>{plain}", &xml[x..open + a], &xml[open + a..open + b]);
+            x = open + b;
+        }
+        out += &format!("<w:t xml:space=\"preserve\">{}</w:t>", &xml[x..close]);
+        from = close + 6;
+    }
+    out + &xml[from..]
 }
 pub fn tokens(s: &str, from: usize) -> Vec<(usize, usize)> {
     let mut v = vec![];
@@ -749,7 +898,7 @@ pub mod tests {
     #[test]
     fn an_unchanged_transcript_gives_the_same_document() {
         let f = File::read(pack(&(p("*Q:| Was it 5 < 6  &|  why?") + "<w:p/>" + &p("*A:| Yes.")))).unwrap();
-        let out = f.export(&doc(&f)).unwrap();
+        let out = f.export(&doc(&f), &House::default()).unwrap();
         assert_eq!(File::read(out).unwrap().xml, f.xml);
     }
     #[test]
@@ -762,7 +911,7 @@ pub mod tests {
         d.rows.insert(2, Row { id: 9, spk: 0, text: "Okay & then?".into(), flags: vec!["new".into()], done: true, ..Default::default() });
         d.rows.insert(3, Row { id: 10, spk: 1, text: "Unconfirmed.".into(), flags: vec!["new".into()], ..Default::default() });
         d.rows.pop();
-        let out = f.export(&d).unwrap();
+        let out = f.export(&d, &House::default()).unwrap();
         let g = File::read(out.clone()).unwrap();
         assert_eq!(texts(out), ["DET. LEE: Where did they go then?", "MAX: I never went the shop.", "DET. LEE: Okay & then?", "MAX: Why?"]);
         assert!(g.xml.contains("<w:rPr><w:b/></w:rPr><w:t>did</w:t>") && g.xml.matches("w14:paraId").count() == 3);
@@ -776,9 +925,28 @@ pub mod tests {
         let plan = f.plan().unwrap();
         assert_eq!(plan, Plan { first: 2, last: 6, ask: Some(2), tell: Some(4) });
         let d = said(&[(0, "Ready & able?"), (1, "Um, yes."), (1, "I am."), (2, "Why?")], &["QUESTION", "JO LEE", "QUESTION 1"]);
-        let out = f.fill(&plan, &d).unwrap();
-        assert_eq!(texts(out.clone()), ["File Number: 000", "STATEMENT", "QUESTION:\tReady & able?", "", "JO LEE:\tUm, yes. I am.", "", "QUESTION 1:\tWhy?", "End of statement"]);
+        let out = f.fill(&plan, &d, &House::default()).unwrap();
+        assert_eq!(texts(out.clone()), ["File Number: 000", "STATEMENT", "QUESTION:\tReady & able?", "", "JO LEE:\tUm, yes.  I am.", "", "QUESTION 1:\tWhy?", "End of statement"]);
         assert_eq!(File::read(out).unwrap().xml.matches("<w:b/>").count(), 4);
+    }
+    #[test]
+    fn writes_the_house_style_into_the_file() {
+        let f = File::read(pack(&[p("*Q:|~|The 2nd floor. Yes? Good.  Fine: |*ok| 13th. Then  we went."), "<w:p/>".into(), p("*A:|~|At the. Store on May 3rd |.. .. .. . .. .| then. [inaudible] no."), p("End.")].concat())).unwrap();
+        let mut d = doc(&f);
+        d.rows[1].text = "At the store on May 3rd [inaudible] then. [inaudible] no.".into();
+        let out = f.export(&d, &House::default()).unwrap();
+        let g = File::read(out.clone()).unwrap();
+        assert_eq!(texts(out), ["Q:\tThe 2nd floor.  Yes?  Good.", "", "\tFine: ok 13th.  Then we went.", "", "A:\tAt the store on May 3rd .. .. .. . .. . then.  .. .. .. . .. . no.", "End."]);
+        let high = |t: &str| format!("<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>{t}</w:t>");
+        assert!(g.xml.contains(&high("nd")) && g.xml.contains(&high("th")) && g.xml.contains(&high("rd")), "{}", g.xml);
+        assert_eq!(raise("<w:tab/><w:r><w:rPr><w:b/><w:lang w:val=\"x\"/></w:rPr><w:t>1st</w:t><w:tab/></w:r>"), "<w:tab/><w:r><w:rPr><w:b/><w:lang w:val=\"x\"/></w:rPr><w:t xml:space=\"preserve\">1</w:t></w:r><w:r><w:rPr><w:b/><w:vertAlign w:val=\"superscript\"/><w:lang w:val=\"x\"/></w:rPr><w:t>st</w:t></w:r><w:r><w:rPr><w:b/><w:lang w:val=\"x\"/></w:rPr><w:t xml:space=\"preserve\"></w:t><w:tab/></w:r>");
+        // Saved and read again, nothing more changes.
+        let again = g.export(&doc(&g), &House::default()).unwrap();
+        assert_eq!(texts(again), texts(g.export(&doc(&g), &House::default()).unwrap()));
+        // A long answer in a template.
+        let t = File::read(pack(&[p("*QUESTION:|~|Sample?"), "<w:p/>".into(), p("*DOE:|~|Answer."), "<w:p/>".into()].concat())).unwrap();
+        let o = t.fill(&t.plan().unwrap(), &said(&[(0, "One? Two?"), (1, "A. B is. C is."), (1, "D is. E is.")], &["QUESTION", "LEE"]), &House::default()).unwrap();
+        assert_eq!(texts(o), ["QUESTION:\tOne?  Two?", "", "LEE:\tA. B is.  C is.  D is.", "", "\tE is.", ""]);
     }
     #[test]
     fn fills_tables_and_templates_without_samples() {
@@ -786,11 +954,11 @@ pub mod tests {
         let r = |a: &str, b: &str, d: &str| format!("<w:tr>{}{}{}</w:tr>", c(a), c(b), c(d));
         let f = File::read(pack(&format!("{}<w:tbl>{}{}{}{}</w:tbl>", p("Title"), r("Time", "Name", "Words"), r("00:00:01", "QUESTION:", "Hello there."), r("00:00:05", "DOE:", "Hi, me."), r("00:00:07", "QUESTION:", "Good one.")))).unwrap();
         let plan = f.plan().unwrap();
-        let t = texts(f.fill(&plan, &said(&[(0, "One?"), (1, "Two.")], &["QUESTION", "LEE"])).unwrap());
+        let t = texts(f.fill(&plan, &said(&[(0, "One?"), (1, "Two.")], &["QUESTION", "LEE"]), &House::default()).unwrap());
         assert_eq!(t, ["Title", "Time", "Name", "Words", "", "QUESTION:", "One?", "", "LEE:", "Two."]);
         let f = File::read(pack(&[p("Heading"), p("*Type here"), p("Footer")].concat())).unwrap();
         assert_eq!(f.plan(), None);
-        let t = texts(f.fill(&Plan { first: 1, last: 1, ask: None, tell: None }, &said(&[(0, "One?"), (1, "Two.")], &["QUESTION", "LEE"])).unwrap());
+        let t = texts(f.fill(&Plan { first: 1, last: 1, ask: None, tell: None }, &said(&[(0, "One?"), (1, "Two.")], &["QUESTION", "LEE"]), &House::default()).unwrap());
         assert_eq!(t, ["Heading", "QUESTION:\tOne?", "LEE:\tTwo.", "Footer"]);
     }
     #[test]
@@ -819,3 +987,7 @@ pub mod tests {
         assert_eq!(go("A: ", "one"), "A: one");
     }
 }
+
+#[cfg(test)]
+#[path = "hard_word.rs"]
+mod hard;

@@ -7,7 +7,9 @@
 #[path = "../src/word.rs"] mod word;
 #[path = "../src/proof.rs"] mod proof;
 #[path = "../src/spell.rs"] mod spell;
+#[path = "../src/stops.rs"] mod stops;
 #[path = "../src/store.rs"] mod store;
+#[path = "../src/style.rs"] mod style;
 #[path = "../src/voice.rs"] mod voice;
 #[path = "../src/worker.rs"] mod worker;
 /// `--merge transcript.json found.json` shows what the deep check would add.
@@ -28,7 +30,7 @@ fn check(a: &[String]) {
     let f = word::File::open(std::path::Path::new(&a[3])).unwrap().1;
     let ms = o.rows.last().unwrap().e;
     let heard = store::Doc { ms, rows: o.rows, ..Default::default() };
-    let how = proof::How { strict: std::env::var_os("STRICT").is_some(), voices: std::env::var_os("VOICES").is_some() };
+    let how = proof::How { strict: std::env::var_os("STRICT").is_some(), voices: std::env::var_os("VOICES").is_some(), ..Default::default() };
     let d = proof::compare(&f, &heard, &how).unwrap();
     println!("found {:.2}, {} differences", d.found, d.hunks.len());
     let mut t: worker::Task = serde_json::from_slice(&std::fs::read(&a[4]).unwrap()).unwrap();
@@ -54,7 +56,7 @@ fn check(a: &[String]) {
         }
     }
     let parts = rows.iter().filter_map(|r| r.p.map(|p| p as u32)).collect();
-    std::fs::write(&a[5], f.export(&store::Doc { rows, speakers, parts, ..Default::default() }).unwrap()).unwrap();
+    std::fs::write(&a[5], f.export(&store::Doc { rows, speakers, parts, ..Default::default() }, &style::House::default()).unwrap()).unwrap();
 }
 
 fn main() {

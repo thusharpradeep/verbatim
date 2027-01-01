@@ -25,6 +25,13 @@ pub struct Local {
     /// The laptop that works for this one, and whether it is used now.
     pub server: Option<Peer>,
     pub using: bool,
+    /// Transcripts the other laptop made that are kept here, and ones deleted here but not yet there.
+    pub copies: HashMap<String, crate::keep::Copy>,
+    pub gone: Vec<String>,
+    /// Recordings that were sent: the path there, and where each is on this laptop.
+    pub sent: HashMap<String, String>,
+    /// Settings changed here while the other laptop was off.
+    pub prefs_due: bool,
 }
 
 struct Code {
@@ -56,7 +63,7 @@ pub fn asking() -> String {
 pub struct Lan {
     /// A file that is arriving: from whom, its name, how much of it.
     incoming: Mutex<Option<(String, String, u64, u64)>>,
-    local: Mutex<Local>,
+    pub local: Mutex<Local>,
     host: Mutex<Option<Arc<AtomicBool>>>,
     code: Mutex<Option<Code>>,
     seen: Mutex<HashMap<String, Instant>>,
@@ -71,10 +78,11 @@ pub struct Lan {
     problem: Mutex<String>,
 }
 
-const LOST: &str = "The other laptop does not answer. Check the cable, and that Verbatim is open there.";
+pub const LOST: &str = "The other laptop does not answer. Check the cable, and that Verbatim is open there.";
 /// What the other laptop may ask for. Nothing that opens a window here or changes the sharing.
-const MAY: [&str; 32] = [
-    "state", "job", "start", "proof", "soften", "template", "template-info", "template-place", "template-off", "sample", "cancel", "open", "sound", "sound-progress", "film", "film-progress", "film-stop", "deep",
+const MAY: [&str; 34] = [
+    "word-original", "template-bytes",
+    "state", "job", "start", "proof", "tidy", "template", "template-info", "template-place", "template-off", "sample", "cancel", "open", "sound", "sound-progress", "film", "film-progress", "film-stop", "deep",
     "deep-start", "deep-stop", "deep-seen", "deep-take", "deep-drop", "save", "delete", "relabel", "settings", "fetch", "fetch-stop", "word-bytes", "export-bytes", "collect",
 ];
 
@@ -94,7 +102,7 @@ fn plain(name: &str) -> String {
 fn lost() -> Reply {
     Reply::json(json!({"error": LOST, "lost": true}))
 }
-fn said(r: R<Value>) -> Reply {
+pub fn said(r: R<Value>) -> Reply {
     Reply::json(r.unwrap_or_else(|e| if e == LOST { json!({"error": e, "lost": true}) } else { json!({"error": e}) }))
 }
 fn bytes(r: R<Vec<u8>>) -> Reply {
@@ -107,6 +115,7 @@ fn bytes(r: R<Vec<u8>>) -> Reply {
 impl App {
     pub fn lan_start(self: &Arc<Self>) {
         *self.lan.local.lock().unwrap() = self.store.local();
+        self.carry();
         if self.lan.local.lock().unwrap().share {
             let a = self.clone();
             std::thread::spawn(move || {
@@ -116,7 +125,7 @@ impl App {
             });
         }
     }
-    fn local(&self, f: impl FnOnce(&mut Local)) -> R<()> {
+    pub fn local(&self, f: impl FnOnce(&mut Local)) -> R<()> {
         let mut l = self.lan.local.lock().unwrap();
         f(&mut l);
         self.store.set_local(&*l)
@@ -277,6 +286,8 @@ impl App {
             }
         }
         match what {
+            "word-original" => bytes(self.store.word(b["id"].as_str().unwrap_or(""))),
+            "template-bytes" => bytes(self.store.template()),
             "word-bytes" => bytes(doc(&b).and_then(|d| self.word_bytes(&d))),
             "export-bytes" => bytes(doc(&b).and_then(|d| self.export_bytes(&d, b["kind"].as_str().unwrap_or("docx"), b["times"] != json!(false)))),
             _ => self.here("POST", &a.p, None, b.to_string().as_bytes()),
@@ -401,22 +412,24 @@ impl App {
     }
     /// Wi-Fi may go while the cable stays, or the other way round. As long as the other laptop
     /// answered a moment ago, look for another way to it before giving up.
-    fn again(&self, began: Instant) -> bool {
+    fn again(&self, began: Instant, most: u64) -> bool {
         let fresh = self.lan.good.lock().unwrap().is_some_and(|t| t.elapsed().as_secs() < 90);
-        let go = fresh && began.elapsed().as_secs() < 25;
+        let go = fresh && began.elapsed().as_secs() < most;
         if go {
             std::thread::sleep(Duration::from_millis(300));
         }
         go
     }
-    fn ask(&self, peer: &Peer, m: &str, path: &str, range: Option<&str>, body: &[u8]) -> R<(Answer, Vec<u8>)> {
+    pub fn ask(&self, peer: &Peer, m: &str, path: &str, range: Option<&str>, body: &[u8]) -> R<(Answer, Vec<u8>)> {
         let q = Ask { m: m.into(), p: path.into(), range: range.map(String::from), n: body.len() as u64, resume: false };
         let once = ["/api/start", "/api/proof", "/api/relabel", "/api/deep-take"].contains(&path);
         let began = Instant::now();
+        // The first page is there without the other laptop too, so it does not wait long.
+        let most = if path == "/api/state" { 3 } else { 25 };
         loop {
             let mut p = match self.pipe(&self.server().filter(|s| s.id == peer.id).unwrap_or(peer.clone())) {
                 Ok(p) => p.0,
-                Err(_) if self.again(began) => continue,
+                Err(_) if self.again(began, most) => continue,
                 Err(e) => return Err(e),
             };
             let r = p.tell(&q).and_then(|_| p.send(body)).and_then(|_| loop {
@@ -444,18 +457,18 @@ impl App {
                         }
                         return Err(LOST.into());
                     }
-                    if !self.again(began) {
+                    if !self.again(began, most) {
                         return Err(LOST.into());
                     }
                 }
             }
         }
     }
-    fn ask_json(&self, peer: &Peer, what: &str, b: &Value) -> R<Value> {
+    pub fn ask_json(&self, peer: &Peer, what: &str, b: &Value) -> R<Value> {
         let (_, r) = self.ask(peer, "POST", &format!("/api/{what}"), None, b.to_string().as_bytes())?;
         serde_json::from_slice(&r).map_err(|e| e.to_string())
     }
-    fn ask_bytes(&self, peer: &Peer, what: &str, b: &Value) -> R<Vec<u8>> {
+    pub fn ask_bytes(&self, peer: &Peer, what: &str, b: &Value) -> R<Vec<u8>> {
         let (a, r) = self.ask(peer, "POST", &format!("/api/{what}"), None, b.to_string().as_bytes())?;
         if a.kind == "application/octet-stream" {
             return Ok(r);
@@ -554,6 +567,9 @@ impl App {
 
     /// Everything the window asks for while another laptop works.
     pub fn there(self: &Arc<Self>, peer: &Peer, method: &str, path: &str, range: Option<&str>, body: &[u8]) -> Reply {
+        if let Some(r) = self.kept(peer, method, path, range, body) {
+            return r;
+        }
         if method == "GET" {
             return match self.ask(peer, method, path, range, body) {
                 Ok((a, b)) => Reply {
@@ -566,7 +582,7 @@ impl App {
             };
         }
         let what = path.strip_prefix("/api/").unwrap_or("");
-        let special = ["state", "start", "proof", "template", "save-word", "export", "get-model", "install-gpu"].contains(&what);
+        let special = ["template-place", "template-off", "start", "proof", "template", "save-word", "export", "get-model", "install-gpu"].contains(&what);
         if !special {
             return match self.ask(peer, method, path, None, body) {
                 Ok((_, b)) => Reply { status: 200, kind: "application/json", headers: vec![], body: b },
@@ -578,36 +594,41 @@ impl App {
     }
     fn there_special(self: &Arc<Self>, peer: &Peer, what: &str, mut b: Value) -> R<Value> {
         match what {
-            "state" => {
-                let mut s = self.ask_json(peer, "state", &b)?;
-                s["local"] = self.lan_state(false);
-                s["first"] = json!(false);
-                Ok(s)
-            }
             "start" | "proof" => {
                 if let Some(w) = b["word"].as_str().filter(|w| !w.is_empty()).map(PathBuf::from) {
                     b["word_from"] = json!(w);
                     b["word"] = json!(self.send_word(peer, &w)?);
                 }
                 if let Some(p) = b["path"].as_str().filter(|p| !p.is_empty()).map(PathBuf::from) {
-                    b["path"] = json!(self.send_recording(peer, &p)?);
+                    let to = self.send_recording(peer, &p)?;
+                    self.local(|l| {
+                        l.sent.insert(to.clone(), p.to_string_lossy().into());
+                    })?;
+                    b["path"] = json!(to);
                 }
                 self.ask_json(peer, what, &b)
             }
             "template" => {
                 let Some(p) = self.shell.pick(true) else { return Ok(json!({"cancelled": true})) };
                 let to = self.send_word(peer, &p)?;
-                self.ask_json(peer, "template", &json!({"path": to, "name": p.file_name().and_then(|n| n.to_str())}))
+                let r = self.ask_json(peer, "template", &json!({"path": to, "name": p.file_name().and_then(|n| n.to_str())}));
+                self.mirror(peer);
+                r
+            }
+            "template-place" | "template-off" => {
+                let r = self.ask_json(peer, what, &b);
+                self.mirror(peer);
+                r
             }
             "save-word" => {
                 let d = doc(&b)?;
                 let out = self.ask_bytes(peer, "word-bytes", &b)?;
-                self.keep_word(&d, out)
+                self.keep_word(&d, out, b["again"] == json!(true))
             }
             "export" => {
                 let d = doc(&b)?;
                 let out = self.ask_bytes(peer, "export-bytes", &b)?;
-                self.keep_export(&d, b["kind"].as_str().unwrap_or("docx"), out)
+                self.keep_export(&d, b["kind"].as_str().unwrap_or("docx"), out, b["times"] != json!(false), b["again"] == json!(true))
             }
             _ => Err("Do this on the other laptop.".into()),
         }
@@ -651,6 +672,16 @@ impl App {
                 Ok(json!({}))
             }
             "now" => Ok(self.now()),
+            // Where the user is in a transcript belongs to the laptop they sit at.
+            "seat" => {
+                let id = b["id"].as_str().unwrap_or("");
+                if let Some(row) = b["row"].as_u64() {
+                    self.store.set_seat(id, |s| (s.row, s.ms) = (row as u32, b["ms"].as_i64().unwrap_or(0)))?;
+                }
+                let s = self.store.seat(id);
+                let file = Path::new(&s.file);
+                Ok(json!({"row": s.row, "ms": s.ms, "plain": s.plain, "times": s.times, "file": if file.is_file() { file.file_name().and_then(|n| n.to_str()).unwrap_or("") } else { "" }}))
+            }
             "link" => Ok(self.lan_state(b["code"] == json!(true))),
             "link-share" => {
                 self.share(b["on"] == json!(true)).inspect_err(|_| {
@@ -688,8 +719,10 @@ impl App {
                 self.local(|l| match b["id"].as_str() {
                     Some(id) => l.guests.retain(|g| g.id != id),
                     None => {
+                        // What is kept here stays, as this laptop's own.
                         l.server = None;
-                        l.using = false
+                        l.using = false;
+                        l.copies.clear();
                     }
                 })?;
                 Ok(self.lan_state(false))

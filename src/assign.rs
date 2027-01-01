@@ -21,8 +21,12 @@ pub struct Alt {
     /// What the file said, once a correction was made.
     #[serde(default)]
     pub was: String,
-    /// "ask", "fixed" or "who" (the wrong person is named; `say` is the name).
+    /// "ask", "fixed", "who" (the wrong person is named; `say` is the name) or "stop" (a full stop
+    /// that may not belong there).
     pub kind: String,
+    /// How the word after it is written once `say` or `or` is chosen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next: String,
     /// When to listen.
     pub s: i64,
     pub e: i64,
@@ -58,6 +62,14 @@ impl Row {
         if !self.flags.iter().any(|x| x == f) {
             self.flags.push(f.into())
         }
+    }
+    /// Part of the transcript: not a missing line that nobody confirmed.
+    pub fn counts(&self) -> bool {
+        self.done || !self.flags.iter().any(|f| f == "new")
+    }
+    /// Questions left in this line, as the interface counts them.
+    pub fn open(&self) -> usize {
+        if self.done || self.flags.is_empty() { 0 } else { (self.alts.iter().filter(|a| matches!(a.kind.as_str(), "ask" | "who" | "stop") && !a.done).count() + self.flags.iter().any(|f| f != "ask") as usize).max(1) }
     }
 }
 
@@ -193,7 +205,7 @@ pub fn soften(rows: &mut [Row]) -> usize {
     for i in 0..rows.len() {
         for k in 0..rows[i].words.len() {
             let w = &rows[i].words[k];
-            if !w.t.ends_with('.') || w.t.ends_with("..") || !UMS.contains(&low(&w.t).as_str()) {
+            if !w.t.ends_with('.') || w.t.ends_with("..") || crate::style::short_form(&w.t) || !UMS.contains(&low(&w.t).as_str()) {
                 continue;
             }
             // The next word of the same person, in this line or the one right after it.
@@ -202,9 +214,12 @@ pub fn soften(rows: &mut [Row]) -> usize {
             if !goes_on || rows[i].done {
                 continue;
             }
+            let dash = rows[r].words[j].t == "-";
             let t = &mut rows[i].words[k].t;
             t.pop();
-            t.push(',');
+            if !dash {
+                t.push(',');
+            }
             let next = low(&rows[r].words[j].t);
             if SMALL.contains(&next.as_str()) || seen.contains(&next) && next != "i" && !next.starts_with("i'") {
                 let y = &mut rows[r].words[j].t;

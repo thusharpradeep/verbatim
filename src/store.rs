@@ -42,13 +42,31 @@ pub struct Doc {
     /// Words whose spelling was changed, before and after.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spelled: Vec<(String, String)>,
+    /// The version of the writing rules it follows (`style::VERSION`).
+    #[serde(default)]
+    pub style: u32,
+    /// The kind of file it is, by name. Empty: the one in use in the settings.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub house: String,
     pub speakers: Vec<Speaker>,
     pub rows: Vec<Row>,
 }
 impl Doc {
     pub fn to_review(&self) -> usize {
-        self.rows.iter().filter(|r| !r.done && !r.flags.is_empty()).count()
+        self.rows.iter().map(Row::open).sum()
     }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Seat {
+    /// The line that was being worked on, and the time in the recording.
+    pub row: u32,
+    pub ms: i64,
+    /// The Word file last saved, whether it has times, and whether it is the corrected file or an
+    /// export.
+    pub file: String,
+    pub times: bool,
+    pub plain: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Meta {
@@ -81,10 +99,20 @@ pub struct Settings {
     pub template: String,
     pub plan: Option<crate::word::Plan>,
     pub theme: String,
+    /// Kinds of files and how each writes what cannot be heard. The first is the usual one.
+    pub houses: Vec<crate::style::House>,
+    /// The kind in use for new transcripts.
+    pub house: String,
+}
+impl Settings {
+    pub fn house(&self, name: &str) -> crate::style::House {
+        let by = |n: &str| self.houses.iter().find(|h| h.name == n);
+        by(name).or_else(|| by(&self.house)).or(self.houses.first()).cloned().unwrap_or_default()
+    }
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { language: "en".into(), check: true, gpu: true, deep: "overlaps".into(), deep_gpu: true, gpu_seen: false, uk: true, strict: true, template: String::new(), plan: None, theme: "system".into() }
+        Settings { language: "en".into(), check: true, gpu: true, deep: "overlaps".into(), deep_gpu: true, gpu_seen: false, uk: true, strict: true, template: String::new(), plan: None, theme: "system".into(), houses: vec![Default::default()], house: String::new() }
     }
 }
 
@@ -107,6 +135,9 @@ pub fn mix(id: &str, bytes: &[u8]) -> String {
     h.update(bytes);
     h.finalize()[..10].iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// The list of transcripts is written by one at a time.
+static LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub struct Store {
     pub dir: PathBuf,
@@ -144,6 +175,18 @@ impl Store {
     pub fn set_rates(&self, r: &std::collections::HashMap<String, f64>) {
         let _ = self.write(&self.dir.join("rates.vbt"), r);
     }
+    /// Where the user was in each transcript, and the Word file it was saved as on this computer.
+    pub fn seat(&self, id: &str) -> Seat {
+        self.read::<std::collections::HashMap<String, Seat>>(&self.dir.join("places.vbt")).ok().and_then(|mut m| m.remove(id)).unwrap_or_default()
+    }
+    pub fn set_seat(&self, id: &str, f: impl FnOnce(&mut Seat)) -> Result<(), String> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock();
+        let p = self.dir.join("places.vbt");
+        let mut m: std::collections::HashMap<String, Seat> = self.read(&p).unwrap_or_default();
+        f(m.entry(safe(id)?.into()).or_default());
+        self.write(&p, &m)
+    }
     pub fn local<T: DeserializeOwned + Default>(&self) -> T {
         self.read(&self.dir.join("local.vbt")).unwrap_or_default()
     }
@@ -153,6 +196,17 @@ impl Store {
     pub fn list(&self) -> Vec<Meta> {
         self.read(&self.dir.join("index.vbt")).unwrap_or_default()
     }
+    fn meta(d: &Doc) -> Meta {
+        Meta { id: d.id.clone(), src: d.src.clone(), name: d.name.clone(), ms: d.ms, updated: d.updated, review: d.to_review(), speakers: d.speakers.len(), word: d.word.is_some() }
+    }
+    /// The list before it is written again. If it cannot be read, it is made from the transcripts,
+    /// so that none of them is forgotten.
+    fn listed(&self) -> Vec<Meta> {
+        self.read(&self.dir.join("index.vbt")).unwrap_or_else(|_| {
+            let all = std::fs::read_dir(self.dir.join("transcripts")).into_iter().flatten().flatten().map(|f| f.path());
+            all.filter(|p| p.extension().is_some_and(|e| e == "vbt")).filter_map(|p| self.read::<Doc>(&p).ok()).map(|d| Self::meta(&d)).collect()
+        })
+    }
     pub fn has(&self, id: &str) -> bool {
         self.path(id).map(|p| p.is_file()).unwrap_or(false)
     }
@@ -160,11 +214,12 @@ impl Store {
         self.read(&self.path(id)?).map_err(|e| format!("This transcript could not be opened. {e}"))
     }
     pub fn put(&self, d: &mut Doc) -> Result<(), String> {
+        let _one = LIST.lock();
         d.updated = now();
         self.write(&self.path(&d.id)?, d)?;
-        let mut l = self.list();
+        let mut l = self.listed();
         l.retain(|m| m.id != d.id);
-        l.insert(0, Meta { id: d.id.clone(), src: d.src.clone(), name: d.name.clone(), ms: d.ms, updated: d.updated, review: d.to_review(), speakers: d.speakers.len(), word: d.word.is_some() });
+        l.insert(0, Self::meta(d));
         self.write(&self.dir.join("index.vbt"), &l)
     }
     fn extra(&self, id: &str, what: &str) -> Result<PathBuf, String> {
@@ -205,11 +260,12 @@ impl Store {
         }
     }
     pub fn remove(&self, id: &str) -> Result<(), String> {
+        let _one = LIST.lock();
         let _ = self.set_found(id, None);
         let _ = std::fs::remove_file(self.extra(id, "turns")?);
         let _ = std::fs::remove_file(self.extra(id, "word")?);
         std::fs::remove_file(self.path(id)?).map_err(|e| e.to_string())?;
-        let mut l = self.list();
+        let mut l = self.listed();
         l.retain(|m| m.id != id);
         self.write(&self.dir.join("index.vbt"), &l)
     }

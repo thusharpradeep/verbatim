@@ -14,18 +14,20 @@ You need Windows 10 or 11 (64-bit), 5 GB of free space and 8 GB of memory (16 GB
 
 ## What it does
 
-- **Transcript:** drop a recording or a video. You get the words, who said them and when. Unsure places are numbered and marked yellow; *Check the next one* plays them one by one.
+- **Transcript:** drop a recording or a video. You get the words, who said them and when. Unsure places are numbered and marked. They open by themselves while you listen, or *Check the next one* plays them one by one. They come in three kinds, each with its own colour: words, speakers and full stops.
 - **People talking at once:** the deep check listens once for each person and offers the lines it finds.
 - **Check a transcript:** give it a Word file, a text file or pasted text, the recording and, if you like, a Word template. It corrects small mistakes, asks about everything that matters and saves a new Word file. The original is not changed.
+- **House style:** commas around um and uh, " - " where a thought breaks off, two spaces after a sentence, three sentences to a paragraph, raised letters in 13th. Older transcripts get it when you open them, without listening again.
+- **File types:** each kind of file has its own marks for what cannot be heard and for people who talk over each other.
 - **Foot pedal:** choose *Foot pedal* and press each pedal once to make it Rewind, Play or Forward. Any USB pedal that Windows sees as buttons works, also while another window is in front.
 - **Two laptops:** one does the heavy work, the other is used. See below.
-- **Saves as** Word, plain text or subtitles.
+- **Saves as** Word, plain text or subtitles. Every change is saved by itself, and Ctrl+S also updates the Word file.
 
 It makes mistakes, more of them with noise and distant voices. Listen to the whole recording before you rely on a transcript.
 
 ## Two laptops
 
-Use this when the laptop you sit at is too slow. Connect both with a network cable, directly or through the router. Wi-Fi works too, but large videos take longer. Install Verbatim on both.
+Use this when the laptop you sit at is too slow. Finished transcripts are kept on that laptop, with their sound, so the other one is only needed for new ones. Connect both with a network cable, directly or through the router. Wi-Fi works too, but large videos take longer. Install the same version of Verbatim on both (1.2.0 or newer).
 
 1. On the laptop that does the work: **Two laptops**, then **This laptop does the work**. Windows asks once whether to let the other one in: choose Yes. A code of six digits appears.
 2. On the laptop you sit at: **Two laptops** (or **Use another laptop** on the first page), then **I sit at this laptop**. Type the code.
@@ -34,11 +36,11 @@ The second laptop needs none of the speech files. Afterwards both find each othe
 
 The laptop that works shows what it is doing and how long it still takes, also on its icon in the taskbar.
 
-With both Wi-Fi and a cable, Verbatim uses the quicker one. If one of them goes, it carries on over the other, and a recording that was being sent goes on where it stopped. If both are gone, the work itself carries on, and your changes wait until the connection is back.
+With both Wi-Fi and a cable, Verbatim uses the quicker one. If one of them goes, it carries on over the other, and a recording that was being sent goes on where it stopped. If both are gone, the work itself carries on, and so can you: every finished transcript can be opened, changed and saved without the other laptop. Your changes are copied to it when it is back.
 
 ## Privacy
 
-The internet is used only to download the speech files from huggingface.co. Everything between two laptops is encrypted, and only a laptop that was given the code can connect. Transcripts are kept in `%LOCALAPPDATA%\Verbatim Studio`, locked to your Windows account. The sound of the last 12 recordings is kept there as well, so that they play at once, and recordings sent by another laptop. Both go when you delete the transcript. These sound files are not locked. Uninstalling leaves that folder; delete it yourself if you no longer need the transcripts.
+The internet is used only to download the speech files from huggingface.co. Everything between two laptops is encrypted, and only a laptop that was given the code can connect. Transcripts are kept in `%LOCALAPPDATA%\Verbatim Studio`, locked to your Windows account. The sound of recent recordings (the last 40, up to 6 GB) is kept there as well, so that they play at once, and recordings sent by another laptop. With two laptops, both keep a copy of the transcript and its sound. All of this goes when you delete the transcript. These sound files are not locked. Uninstalling leaves that folder; delete it yourself if you no longer need the transcripts.
 
 ## Speech files
 

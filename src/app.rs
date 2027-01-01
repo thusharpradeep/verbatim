@@ -96,6 +96,7 @@ pub struct App {
     /// What sound is being made now and how far it is.
     made: Mutex<(String, f32)>,
     pub lan: crate::lan::Lan,
+    pub keep: crate::keep::Keep,
     job: Mutex<Job>,
     child: Mutex<Option<Arc<Mutex<Child>>>>,
     cancelled: AtomicBool,
@@ -152,7 +153,7 @@ impl App {
         let _ = std::fs::create_dir_all(&temp);
         let sounds = data.join("sound");
         let _ = std::fs::create_dir_all(&sounds);
-        let a = Arc::new(App { sounds, plan: Default::default(), making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
+        let a = Arc::new(App { sounds, plan: Default::default(), making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), keep: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
         a.tidy_sound();
         a.tidy_received();
         a.lan_start();
@@ -228,6 +229,9 @@ impl App {
         let p = self.home.join("engine").join(if cfg!(windows) { format!("{name}.exe") } else { name.into() });
         if p.is_file() { p } else { name.into() }
     }
+    fn ort(&self) -> PathBuf {
+        self.home.join("engine").join(if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" })
+    }
     fn engine(&self, gpu: bool) -> PathBuf {
         let d = self.home.join("engine");
         match (cfg!(windows), gpu) {
@@ -236,11 +240,11 @@ impl App {
             _ => d.join("libcrispasr.so"),
         }
     }
-    fn sound(&self, id: &str, what: &str) -> PathBuf {
+    pub fn sound(&self, id: &str, what: &str) -> PathBuf {
         self.sounds.join(format!("{id}.{what}"))
     }
 
-    fn state(&self) -> Value {
+    pub fn state(&self) -> Value {
         json!({
             "models": self.models.status(),
             "local": self.lan_state(false),
@@ -253,6 +257,7 @@ impl App {
             "deep_gpu_here": self.tool("deep-gpu").is_file(),
             "recent": self.store.list(),
             "exts": media::EXT,
+            "style": crate::style::VERSION,
         })
     }
 
@@ -556,6 +561,18 @@ impl App {
         Ok(json!({"job": n}))
     }
 
+    pub fn sound_here(&self, id: &str, src: &str) -> R<Value> {
+        let info = || serde_json::from_slice::<Value>(&std::fs::read(self.sound(id, "json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string());
+        // Playing needs no more than this.
+        if self.sound(id, "m4a").is_file() {
+            if let Ok(v) = info() {
+                return Ok(v);
+            }
+        }
+        self.cancelled.store(false, Ordering::SeqCst);
+        self.prepare(id, Path::new(src))?;
+        info()
+    }
     /// Get the recording's sound ready, reusing it if this session already did.
     fn prepare(&self, id: &str, src: &Path) -> R<i64> {
         let ready = || -> Option<i64> {
@@ -627,13 +644,15 @@ impl App {
         }
         for (id, (t, n)) in sizes {
             let src = std::fs::read(self.sound(&id, "json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["src"].as_str().map(PathBuf::from));
-            if src.is_some_and(|s| s.is_file()) { keep.push((t, n, id)) } else { self.drop_sound(&id) }
+            // The sound of a transcript another laptop made may have no recording here.
+            let copy = !self.sound(&id, "wav").is_file();
+            if copy || src.is_some_and(|s| s.is_file()) { keep.push((t, n, id)) } else { self.drop_sound(&id) }
         }
         keep.sort_by(|a, b| b.0.cmp(&a.0));
         let mut sum = 0;
         for (i, (_, n, id)) in keep.into_iter().enumerate() {
             sum += n;
-            if i >= 12 || sum > 6 << 30 {
+            if i >= 40 || sum > 6 << 30 {
                 self.drop_sound(&id)
             }
         }
@@ -660,7 +679,7 @@ impl App {
             wav: self.sound(id, "wav"),
             out: self.sound(id, "result"),
             engine: PathBuf::new(),
-            ort: self.home.join("engine").join(if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" }),
+            ort: self.ort(),
             main_model: main,
             check_model: if cohere && s.check { need("check") } else { None },
             reread: cohere && s.check,
@@ -797,9 +816,11 @@ impl App {
         let o = self.work(&i, &language, speakers, None)?;
         let turns = o.turns;
         let mut rows = o.rows;
-        crate::assign::soften(&mut rows);
-        let spelled = if self.store.settings().uk { british(&mut rows) } else { vec![] };
-        let mut d = Doc { id: i, src: src.to_string_lossy().into(), name: n, ms, created: store::now(), updated: 0, language, method: o.method, notes: o.notes, seconds: o.seconds, mixed: o.mixed, speakers: (1..=o.speakers).map(|k| Speaker { name: format!("Speaker {k}") }).collect(), rows, spelled, ..Default::default() };
+        let st = self.store.settings();
+        let spelled = if st.uk { british(&mut rows) } else { vec![] };
+        let ort = self.ort();
+        crate::style::apply(&mut rows, &language, &mut |w| crate::stops::ask(&ort, w));
+        let mut d = Doc { id: i, src: src.to_string_lossy().into(), name: n, ms, created: store::now(), updated: 0, language, method: o.method, notes: o.notes, seconds: o.seconds, mixed: o.mixed, speakers: (1..=o.speakers).map(|k| Speaker { name: format!("Speaker {k}") }).collect(), rows, spelled, style: crate::style::VERSION, house: st.house, ..Default::default() };
         self.store.set_found(&d.id, None)?;
         self.store.set_turns(&d.id, &turns)?;
         self.store.put(&mut d)?;
@@ -866,7 +887,7 @@ impl App {
                 deep::merge(&mut heard.rows, &mut heard.speakers, &f);
             }
             crate::assign::soften(&mut heard.rows);
-            let how = crate::proof::How { strict: st.strict, voices: fresh };
+            let how = crate::proof::How { strict: st.strict, voices: fresh, marks: st.houses.clone() };
             a.stage("match", 0.0);
             let f = crate::word::File::read(bytes.clone())?;
             let draft = crate::proof::compare(&f, &heard, &how)?;
@@ -882,8 +903,10 @@ impl App {
             };
             let (mut rows, speakers) = crate::proof::decide(draft, &got, &how);
             let spelled = if st.uk { british(&mut rows) } else { vec![] };
+            let ort = a.ort();
+            crate::style::apply(&mut rows, &heard.language, &mut |w| crate::stops::ask(&ort, w));
             let parts = if fresh { vec![] } else { rows.iter().filter_map(|r| r.p.map(|p| p as u32)).collect() };
-            let mut d = Doc { id: p, src: heard.src, name: n, ms: heard.ms, created: store::now(), language: heard.language, method: heard.method, notes, speakers, rows, word: Some(if is_pasted { "(pasted text)".into() } else { from.unwrap_or_else(|| file.to_string_lossy().into()) }), parts, fresh, spelled, ..Default::default() };
+            let mut d = Doc { id: p, src: heard.src, name: n, ms: heard.ms, created: store::now(), language: heard.language, method: heard.method, notes, speakers, rows, word: Some(if is_pasted { "(pasted text)".into() } else { from.unwrap_or_else(|| file.to_string_lossy().into()) }), parts, fresh, spelled, style: crate::style::VERSION, house: st.house.clone(), ..Default::default() };
             a.store.set_word(&d.id, &bytes)?;
             a.store.put(&mut d)
         })
@@ -922,7 +945,7 @@ impl App {
         let show = s.plan.as_ref().and_then(|p| {
             let row = |spk, text: &str| Row { spk, text: text.into(), ..Default::default() };
             let d = Doc { rows: vec![row(0, "Are you ready?"), row(1, "Yes, I am.")], speakers: ["QUESTION", "NAME"].map(|n| Speaker { name: n.into() }).to_vec(), ..Default::default() };
-            let b = f.fill(p, &d).ok()?;
+            let b = f.fill(p, &d, &s.house("")).ok()?;
             Some(crate::word::File::read(b).ok()?.lines().into_iter().map(|l| l.1).collect::<Vec<_>>())
         });
         Ok(json!({"name": s.template, "lines": f.lines(), "plan": s.plan, "result": show}))
@@ -932,17 +955,45 @@ impl App {
         d.word.as_ref().ok_or("This transcript does not come from a Word file.")?;
         let st = self.store.settings();
         let out = match &st.plan {
-            Some(p) if d.fresh && !st.template.is_empty() => crate::word::File::template(self.store.template()?)?.fill(p, d)?,
+            Some(p) if d.fresh && !st.template.is_empty() => crate::word::File::template(self.store.template()?)?.fill(p, d, &st.house(&d.house))?,
             _ if d.fresh => {
                 self.export_bytes(d, "docx", false)?
             }
-            _ => crate::word::File::read(self.store.word(&d.id)?)?.export(d)?,
+            _ => crate::word::File::read(self.store.word(&d.id)?)?.export(d, &st.house(&d.house))?,
         };
         // Never hand over a file that cannot be read back.
         crate::word::File::read(out.clone()).map_err(|e| format!("The corrected file did not pass its own check, so it was not saved. {e}"))?;
         Ok(out)
     }
-    pub fn keep_word(&self, d: &Doc, out: Vec<u8>) -> R<Value> {
+    /// Save over the Word file made earlier. None: there is none, or it is gone.
+    fn over(&self, d: &Doc, out: &[u8]) -> Option<R<Value>> {
+        let s = self.store.seat(&d.id);
+        let p = PathBuf::from(&s.file);
+        if s.file.is_empty() || !p.is_file() {
+            return None;
+        }
+        // Written next to it first, so a full disk never leaves half a file.
+        let tmp = p.with_extension("docx.saving");
+        let r = std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, &p));
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Some(match r {
+            Ok(_) => {
+                *self.exported.lock().unwrap() = Some(p);
+                Ok(json!({"saved": name, "over": true}))
+            }
+            Err(_) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(format!("“{name}” could not be changed. It is probably open in Word: close it there and save again. Your work is safe in Verbatim."))
+            }
+        })
+    }
+    fn saved_as(&self, d: &Doc, p: &Path, plain: bool, times: bool) {
+        let _ = self.store.set_seat(&d.id, |s| (s.file, s.plain, s.times) = (p.to_string_lossy().into(), plain, times));
+    }
+    pub fn keep_word(&self, d: &Doc, out: Vec<u8>, again: bool) -> R<Value> {
+        if let Some(r) = again.then(|| self.over(d, &out)).flatten() {
+            return r;
+        }
         let was = PathBuf::from(d.word.as_deref().unwrap_or(""));
         let stem = d.name.trim_end_matches(" (checked)").to_string();
         let Some(p) = self.shell.save_as(&format!("{stem} corrected.docx"), "docx") else { return Ok(json!({})) };
@@ -952,6 +1003,7 @@ impl App {
         }
         std::fs::write(&p, out).map_err(|e| format!("The file could not be saved. If it is open in Word, close it and try again. {e}"))?;
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        self.saved_as(d, &p, false, false);
         *self.exported.lock().unwrap() = Some(p);
         Ok(json!({"saved": name}))
     }
@@ -961,12 +1013,15 @@ impl App {
             return Err("Unknown kind of file".into());
         }
         let p = self.temp.join(format!("{}.{ext}", crate::link::hex(&crate::link::random::<8>())));
-        export::write(d, &p, times)?;
+        export::write(d, &p, times, &self.store.settings().house(&d.house))?;
         let b = std::fs::read(&p).map_err(|e| e.to_string());
         let _ = std::fs::remove_file(&p);
         b
     }
-    pub fn keep_export(&self, d: &Doc, ext: &str, out: Vec<u8>) -> R<Value> {
+    pub fn keep_export(&self, d: &Doc, ext: &str, out: Vec<u8>, times: bool, again: bool) -> R<Value> {
+        if let Some(r) = (again && ext == "docx").then(|| self.over(d, &out)).flatten() {
+            return r;
+        }
         let Some(mut p) = self.shell.save_as(&format!("{} transcript.{ext}", d.name), ext) else { return Ok(json!({"cancelled": true})) };
         if p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) != Some(ext.into()) {
             p = PathBuf::from(format!("{}.{ext}", p.display()));
@@ -976,6 +1031,9 @@ impl App {
         }
         std::fs::write(&p, out).map_err(|e| format!("The file could not be saved. If it is open in another program, close it and try again. {e}"))?;
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+        if ext == "docx" {
+            self.saved_as(d, &p, true, times);
+        }
         *self.exported.lock().unwrap() = Some(p);
         Ok(json!({"saved": name}))
     }
@@ -1077,10 +1135,10 @@ impl App {
             "job" => self.job_view(),
             "start" => return self.start(b),
             "proof" => return self.proof(b),
-            "soften" => {
+            "tidy" => {
                 let mut d: Doc = serde_json::from_value(b["doc"].clone()).map_err(|e| e.to_string())?;
-                let n = crate::assign::soften(&mut d.rows);
-                json!({"n": n, "rows": d.rows})
+                let (n, gone, ask) = crate::style::apply(&mut d.rows, &d.language, &mut |w| crate::stops::ask(&self.ort(), w));
+                json!({"n": n, "gone": gone, "ask": ask, "rows": d.rows, "style": crate::style::VERSION})
             }
             "template" => {
                 let sent = b["path"].as_str().map(PathBuf::from);
@@ -1120,7 +1178,7 @@ impl App {
             }
             "save-word" => {
                 let d: Doc = serde_json::from_value(b["doc"].clone()).map_err(|e| e.to_string())?;
-                return self.keep_word(&d, self.word_bytes(&d)?);
+                return self.keep_word(&d, self.word_bytes(&d)?, b["again"] == json!(true));
             }
             "sample" => return self.start(&json!({"path": self.home.join("Practice conversation.wav"), "language": "en"})),
             "cancel" => {
@@ -1130,9 +1188,7 @@ impl App {
             "open" => serde_json::to_value(self.store.get(id)?).unwrap(),
             "sound" => {
                 let d = self.store.get(id)?;
-                self.cancelled.store(false, Ordering::SeqCst);
-                self.prepare(id, Path::new(&d.src))?;
-                serde_json::from_slice(&std::fs::read(self.sound(id, "json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+                self.sound_here(id, &d.src)?
             }
             "film" => {
                 // The window could not show this format: make a small copy it can show.
@@ -1233,7 +1289,8 @@ impl App {
             "export" => {
                 let d: Doc = serde_json::from_value(b["doc"].clone()).map_err(|e| e.to_string())?;
                 let ext = b["kind"].as_str().unwrap_or("docx");
-                return self.keep_export(&d, ext, self.export_bytes(&d, ext, b["times"] != json!(false))?);
+                let times = b["times"] != json!(false);
+                return self.keep_export(&d, ext, self.export_bytes(&d, ext, times)?, times, b["again"] == json!(true));
             }
             "settings" => {
                 let s: Settings = serde_json::from_value(b.clone()).map_err(|e| e.to_string())?;

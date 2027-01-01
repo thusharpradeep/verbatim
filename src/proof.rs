@@ -22,8 +22,10 @@ pub struct Hunk {
     right: Vec<String>,
 }
 /// What the user wants.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct How {
+    /// How the file may write what cannot be heard.
+    pub marks: Vec<crate::style::House>,
     /// Every "um" and every repeated word belongs in the transcript.
     pub strict: bool,
     /// Take the speakers from the recording. Texts made by other programs often know only two.
@@ -312,6 +314,7 @@ pub fn compare(f: &File, heard: &Doc, how: &How) -> Result<Draft, String> {
             speakers.len() - 1
         }) as i32;
         let words: Vec<Word> = word::tokens(&p.text, p.from).into_iter().map(|(x, y)| Word { t: p.text[x..y].into(), s: -1, e: -1, p: 1.0 }).collect();
+        let words = crate::style::fold(words, &how.marks);
         // Remarks in brackets and times are not speech.
         let mut inside = 0i32;
         for (k, w) in words.iter().enumerate() {
@@ -896,7 +899,7 @@ mod tests {
     }
     #[test]
     fn strict_keeps_ums_and_finds_missing_ones() {
-        let how = How { strict: true, voices: false };
+        let how = How { strict: true, ..Default::default() };
         let run = |file: &[&str], h: &[(i32, &str)]| {
             let f = File::read(pack(&file.iter().map(|l| p(l)).collect::<String>())).unwrap();
             let all = heard(h);
@@ -914,7 +917,7 @@ mod tests {
     }
     #[test]
     fn takes_the_speakers_from_the_recording() {
-        let how = How { strict: true, voices: true };
+        let how = How { strict: true, voices: true, ..Default::default() };
         let text = "Speaker A: Good morning, sir. Please tell me where you were on Friday night. I was at home with my brother and we watched the game.\n\nSpeaker B: Did you see the red car outside? Yeah. I did not see any car, it was too dark by then.\n\nSpeaker A: Okay, what time did you go to bed? About 25 minutes past ten, I think.";
         let f = File::read(crate::word::from_text(text)).unwrap();
         let mut h = heard(TRUE);

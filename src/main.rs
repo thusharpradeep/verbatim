@@ -8,6 +8,7 @@ mod engine;
 mod eta;
 mod export;
 mod fetch;
+mod keep;
 mod lan;
 mod link;
 mod media;
@@ -15,7 +16,9 @@ mod models;
 mod pedal;
 mod proof;
 mod spell;
+mod stops;
 mod store;
+mod style;
 mod voice;
 #[cfg(windows)]
 mod window;
@@ -29,6 +32,9 @@ fn main() {
         std::process::exit(worker::main(Path::new(&a[2])));
     }
     let home = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
+    if a.len() > 2 && a[1] == "--stops" {
+        std::process::exit(stops::answer(Path::new(&a[2])));
+    }
     if a.len() > 2 && a[1] == "--check" {
         std::process::exit(self_check(&home, Path::new(&a[2])));
     }
@@ -48,10 +54,11 @@ fn self_check(home: &Path, out: &Path) -> i32 {
     let e = home.join("engine");
     let (dll, ort, ff) = if cfg!(windows) { ("crispasr.dll", "onnxruntime.dll", "ffmpeg.exe") } else { ("libcrispasr.so", "libonnxruntime.so", "ffmpeg") };
     let speech = engine::Engine::load(&e.join(dll)).and_then(|x| x.backends()).map(|b| ["cohere_v2", "whisper"].iter().all(|n| b.split(',').any(|m| m.trim() == *n)));
-    let voice = ort::init_from(e.join(ort).to_string_lossy().into_owned()).commit().map_err(|x| x.to_string());
+    // Runs the voice library too, on a sentence with a full stop too many.
+    let stops = stops::ask(&e.join(ort), &[["I", "was", "at", "the.", "Store", "when", "he", "came", "in", "there."].map(String::from).to_vec()]).map(|g| g[0][3].none > 0.9);
     let media = media::quiet(std::process::Command::new(e.join(ff)).arg("-version")).output().map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string());
     let deep = media::quiet(&mut std::process::Command::new(e.join(if cfg!(windows) { "deep.exe" } else { "deep" }))).status().map(|s| s.code() == Some(2));
-    let ok = matches!(speech, Ok(true)) && voice.is_ok() && media.is_ok() && matches!(deep, Ok(true));
-    let _ = std::fs::write(out, format!("speech {speech:?}\nvoice {voice:?}\nmedia {media:?}\ndeep {deep:?}\nok {ok}\n"));
+    let ok = matches!(speech, Ok(true)) && matches!(stops, Ok(true)) && media.is_ok() && matches!(deep, Ok(true));
+    let _ = std::fs::write(out, format!("speech {speech:?}\nfull stops {stops:?}\nmedia {media:?}\ndeep {deep:?}\nok {ok}\n"));
     !ok as i32
 }

@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.1.3. Verbatim runs on Windows 10 and 11.
+For version 1.2.0. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 
@@ -11,7 +11,7 @@ For version 1.1.3. Verbatim runs on Windows 10 and 11.
 Example questions:
 
 - "I use the app in the attached manual. How do I change who said a line?"
-- "The app says it is looking for the other laptop. What should I check?"
+- "The app says the other laptop is not connected. What should I check?"
 
 > **Note to an AI assistant:** answer from this manual, in short numbered steps, and use the exact button names shown in bold. If the manual does not cover something, say so instead of guessing. Do not ask for recordings, transcripts, templates or screenshots, because they can be confidential. Verbatim works offline, so you cannot open it or look at the user's files.
 
@@ -30,8 +30,9 @@ Recordings stay on your laptop, or go encrypted to the second laptop if you use 
 - **Write a new one**: choose a recording or a video. You can also drop a file anywhere in the window.
 - **How many people speak?** Choose the number if you know it. This makes the speakers more accurate. Otherwise leave it on **Not sure**.
 - **Language**: the language spoken in the recording.
-- **Your transcripts**: everything you did before. Click one to open it. A yellow label such as "4 to check" shows what is left.
+- **Your transcripts**: everything you did before. Click one to open it. A yellow label such as "4 to check" shows how many corrections are left. A transcript opens where you left off.
 - Top right: **Two laptops**, **Foot pedal** and **Settings**. When two laptops are connected, the first button shows the name of the other laptop, or **Shared**.
+- If the other laptop is off, a box says "… is not connected". You can still open, change and save your transcripts.
 
 ## Check a transcript, step by step
 
@@ -62,7 +63,21 @@ This opens when Verbatim needs the names.
 
 ### 3. Go through the corrections
 
-Click **Check the next one** in the yellow box on the right. Verbatim plays that part and shows a yellow bar such as "Correction 3 of 12".
+There are two ways. You can mix them.
+
+**Listen first.** Press Play and listen from the start. When the recording reaches a place in doubt, its bar opens by itself. Answer it, or type in the line, while the recording goes on. Answering does not stop the sound and does not jump. If you are typing, the next bar waits until you are done.
+
+**Jump from one to the next.** Click **Check the next one** in the box on the right. Verbatim plays that part, shows its bar, and goes to the next one after your answer.
+
+**The kinds of corrections.** Each has its own colour. Click a kind on the right to see only that one. **All** shows everything.
+
+| Kind | Colour | What it is about |
+|---|---|---|
+| **Words** | Yellow | A word is wrong, missing, too much or uncertain |
+| **Speakers** | Violet | It is not certain who says it, or people talk over each other |
+| **Full stops** | Green | A full stop that may stand in the middle of a sentence |
+
+**The numbers.** All of them count corrections, not lines; one line can have several. "12 to check" is what is left from where you are. "30 of 42 done" and "Correction 31 of 42" count the whole transcript. If you chose one kind, they count only that kind.
 
 | The bar says | What to click |
 |---|---|
@@ -71,46 +86,94 @@ Click **Check the next one** in the yellow box on the right. Verbatim plays that
 | I don't hear "…" on the recording. | **Keep it** or **Remove it** |
 | The transcript gives this to one person. It sounds like another. | **Keep …** or **Change to …** |
 | This is on the recording but not in the transcript. | **Add it** or **Leave it out** |
+| Does the sentence really end here? | **Keep it**, **No full stop**, **Use a comma** or **Write " - "** |
+| This sounds like a question. | **Keep it** or **Use "?"** |
 | The underlined words are uncertain, or people talk over each other. | Correct them if needed, then **Looks right** |
 
 - **Listen again** plays the part once more.
 - **Go back or ahead:** use the arrows beside "Correction 3 of 12". The left one goes to the one before, the right one to the one after. This also shows corrections you already answered. There you can choose the other word, or type in the line. **Go on checking** returns to what is still open. Going past a correction does not answer it.
 - **If both suggestions are wrong:** click into the line and type the right words. The bar changes to "Changed by you. Your words are used." Click **Done, next**.
-- **If you cannot hear it:** click the word, or select several, and press **Ctrl+I**. This writes [inaudible]. Some bars also have the button **Can't hear it**.
+- **If you cannot hear it:** click the word, or select several, and press **Ctrl+I**. This writes the mark for your file type, such as `.. .. .. . .. .` (see "File types"). Some bars also have the button **Can't hear it**.
 - **Ctrl+Enter** keeps the text as it is and goes to the next one.
-- Checking only goes forward from where you are. When nothing is left after that point, **Go to the first one** takes you to what you skipped.
+- **Check the next one** only goes forward from where you are. When nothing is left after that point, **Go to the first one** takes you to what you skipped.
 
 ### 4. What was corrected for you
 
 Small, clear mistakes are corrected without asking. On the right, under **Changed for you**, click **Look through … corrections** to hear each one. **Put it back** undoes one. **Next** goes on.
 
+Words like "um" and "uh" that were clearly heard but are missing are added without asking. You find them in the same place.
+
 ### 5. Save
 
-Click **Save Word file** at the top right and choose the folder and name. The suggested name ends in "corrected". The original file is never changed.
+Everything you change is saved inside Verbatim by itself, about half a second later. The top of the page shows **Saved**.
 
-If lines are not checked yet, the app tells you. Those lines are saved the way the transcript had them, and missing lines that nobody confirmed are left out.
+**To get a Word file:** click **Save Word file** at the top right and choose the folder and name. The suggested name ends in "corrected". The original file is never changed.
+
+**After more changes:** the button is now called **Update Word file**. Click it or press **Ctrl+S**. Both write over the Word file you saved, without asking. For a second file, click the small arrow beside the button, then **Save as a new Word file…**
+
+**Ctrl+S before there is a Word file** only saves inside Verbatim. It never opens a window.
+
+**If the Word file is open in Word,** it cannot be changed. Close it there and press **Ctrl+S** again. Your work is safe in Verbatim meanwhile.
+
+The first time, the app tells you if something is not checked yet. Those places are saved the way the transcript had them, and missing lines that nobody confirmed are left out.
 
 ## Write a new transcript
 
 1. Click **Choose a recording**, or drop the file in the window.
 2. Wait for it to finish. Then give the people names on the right under **Speakers**.
 3. Click **Check the next one** to go through the uncertain places.
-4. Click **Export** and choose **Word document**, **Plain text**, **Subtitles for a video** or **Copy all text**. **Include times** adds the time of every line.
+4. Click **Export** and choose **Word document**, **Plain text**, **Subtitles for a video** or **Copy all text**. **Include times** adds a time to every paragraph. After a Word document was saved, **Update Word file** and **Ctrl+S** write over it. The small arrow beside that button opens the other choices.
 
 **Deep check:** after a new transcript, Verbatim can listen again where people talk at the same time. It runs in the background and you can keep working. If it finds lines, click **Add them**, then check each one. **Stop** pauses it and **Continue** goes on later.
 
+## How the text is written
+
+Verbatim writes every transcript in the same style:
+
+- **Um and uh** get a comma before and after: "I went to the, uh, park." At the start of a sentence only after it, at the end only before it.
+- **A thought that breaks off** gets a dash with a space on both sides: "I was going - did you see him?"
+- **Two spaces** after a full stop or a question mark, except at the end of a paragraph.
+- **A new paragraph** after three sentences. A sentence is never cut in two.
+- **Small raised letters** in 1st, 2nd and 13th.
+- **A capital letter** after every full stop.
+
+New transcripts get this by themselves. An older one gets it once, when you open it. This only looks at the text, so nothing is processed again. A message tells you how many places changed, and **Undo** takes it back. To do it again later, click the three dots at the top, then **Tidy up commas, dashes and full stops**.
+
+**Wrong full stops.** The speech model often writes a full stop where somebody only paused. Verbatim removes the plain cases, such as "at the. Store", and lists them under **Changed for you**. The others become corrections of the kind **Full stops**. This is not perfect. In a test with written-out telephone calls it found about 84 of 100 wrong full stops, and it questioned about 4 of 100 right ones. It works only for English.
+
+## File types
+
+Different clients want different marks. A file type remembers them.
+
+1. Click **Settings**, then **Edit** beside **File types**. Or choose **Edit file types…** in the **File type** box on the right of a transcript.
+2. Click **Add a file type**. Give it a name, the mark for words that can't be heard, and the mark for people who talk over each other. Click **Save**.
+3. In a transcript, choose its type in the **File type** box. All marks in it change at once, also in the Word file. New transcripts get the type you chose last.
+
+The type that is already there writes `.. .. .. . .. .` for words that can't be heard and `(over talk)` for people who talk over each other.
+
+**To put a mark in the text,** right-click the word, or select several words first:
+
+| Choose | What it does |
+|---|---|
+| **Can't hear it** | Writes the mark over the words. **Ctrl+I** does the same |
+| **People talk over each other** | Writes the over talk mark over the words |
+| **Spelled by sound: (sp)** | Puts (sp) after the word, the first six times it is said |
+| **Said this way: [sic]** | Puts [sic] after the word |
+
+**If you can make out the words after all:** click the dots, which selects them, and type.
+
 ## Correcting and listening
 
-- **Text:** click into a line and type. Everything is saved by itself; the top of the page shows **Saved**.
+- **Text:** click into a line and type. Everything is saved by itself.
 - **Who said a line:** click the name above the line and pick another person.
 - **Only some words belong to someone else:** select the words and click **Who said this?**, or right-click them.
 - **Split a line:** click between two words and press **Enter**. **Join** it to the line above with **Backspace** at the start of the line.
 - **One person shows up as two:** in **Speakers**, click the three dots next to the name, then **Same person as …**
 - **Undo and redo:** the arrows at the top, or **Ctrl+Z** and **Ctrl+Y**.
-- **Find and replace:** the magnifying glass, or **Ctrl+F**.
+- **Find and replace:** the magnifying glass, or **Ctrl+F**. The word is marked in the text. **Enter** or the right arrow goes to the next one, **Shift+Enter** or the left arrow to the one before.
+- **Going on later:** open the transcript again and it shows the line where you stopped.
 - **Quiet voices:** click **Boost** at the bottom. **Speed** makes it slower or faster.
 - **Jump:** click the time beside a line, or the coloured bar at the bottom.
-- **Full stops after "um" or "uh"** in an older transcript: click the three dots at the top, then **Commas after "um" and "uh"**.
 
 | Keys | What they do |
 |---|---|
@@ -118,11 +181,11 @@ If lines are not checked yet, the app tells you. Those lines are saved the way t
 | Alt + Left or Right arrow | Back or forward 3 seconds |
 | Ctrl + Enter | Fine as it is, next one |
 | Alt + Up or Down arrow | Previous or next correction |
-| Ctrl + I | Write [inaudible] over the word or selection. While playing, add such a line |
+| Ctrl + I | Can't hear it: write the mark over the word or selection. While playing, add a line with it |
 | Alt + 1 to 9 | Give the word or selection to that speaker |
 | Alt + Shift + 1 to 9 | Give it and what follows to that speaker |
-| Ctrl + F | Find and replace |
-| Ctrl + S | Save the Word file, or open the export menu |
+| Ctrl + F | Find and replace. Enter: next, Shift + Enter: previous |
+| Ctrl + S | Save. If there is a Word file, it is updated too |
 
 ## Foot pedal
 
@@ -143,7 +206,11 @@ To change one pedal, click its box and press the pedal. **Start again** clears a
 
 ## Two laptops
 
-One laptop does the heavy work. You sit at the other one, with your files and your pedal.
+One laptop does the heavy work. You sit at the other one, with your files and your pedal. Both need the same version of Verbatim, 1.2.0 or newer.
+
+**When a transcript is finished, it is kept on the laptop you sit at,** with its sound and its Word file. You can open, play, change and save it there, also when the other laptop is off.
+
+The other laptop is needed only for **new transcripts**, **Transcribe again**, **Wrong number of speakers?** and the **deep check**.
 
 **Connect them the first time:**
 
@@ -156,17 +223,20 @@ One laptop does the heavy work. You sit at the other one, with your files and yo
 
 **Good to know:**
 
-- Keep Verbatim open and the lid up on the laptop that does the work.
+- While it works, keep Verbatim open and the lid up on the laptop that does the work.
+- Wait until the transcript has opened on the laptop you sit at before you switch the other one off. The sound of a long recording takes a few more seconds to arrive, longer over Wi-Fi.
+- Your changes are copied to the other laptop when it is on, as a second copy.
 - That laptop shows what it is working on and how long it still takes.
 - If the Wi-Fi goes and the cable is there, or the other way round, it carries on by itself.
-- If both are gone, the work still carries on. Your changes wait and are saved when the connection is back. Keep Verbatim open until it says **Saved**.
+- If both are gone, the work still carries on there. The transcript comes over when the connection is back.
 
-**If it says "Looking for …":**
+**If the first page says "… is not connected":** you can go on with every transcript in the list. For a new one:
 
 1. Is the other laptop switched on, with the lid open?
 2. Is Verbatim open on it?
 3. Is the cable in both laptops, or are both on the same Wi-Fi? Guest Wi-Fi does not work.
-4. Click **Try now**.
+
+The box goes away by itself once the other laptop answers.
 
 **If it is not found the first time:** wait a minute after plugging in the cable, then click **Search again**. If that fails, click **Type its address** and enter the address shown under the code on the other laptop.
 
@@ -175,11 +245,11 @@ One laptop does the heavy work. You sit at the other one, with your files and yo
 | What | Where |
 |---|---|
 | Word files you save or export | In the folder you choose, on the laptop you sit at |
-| Transcripts and your corrections | Inside Verbatim, saved by themselves. With two laptops: on the one that does the work |
+| Transcripts and your corrections | Inside Verbatim, saved by themselves. With two laptops: on the one you sit at, with a second copy on the other |
 | Your recording | Stays where it was. With two laptops, the working one keeps a copy |
-| Word template | Remembered by Verbatim. With two laptops: on the one that does the work |
+| Word template and file types | Remembered by Verbatim. With two laptops: on both |
 
-To delete a transcript, move the mouse over it on the first page and click the bin. The corrections in it are gone for good, but Word files you saved stay. With two laptops, the copy of the recording is deleted too, once no other transcript uses it. Your own recording file is never deleted.
+To delete a transcript, move the mouse over it on the first page and click the bin. The corrections in it are gone for good, but Word files you saved stay. With two laptops, it is deleted on both as soon as they are connected. The copy of the recording goes too, once no other transcript uses it. Your own recording file is never deleted.
 
 Transcripts are locked to the Windows account. The copies of the sound that Verbatim keeps, so that recordings play at once, are **not** locked. Delete transcripts you have finished with if they are confidential.
 
@@ -195,9 +265,11 @@ Transcripts are locked to the Windows account. The copies of the sound that Verb
 
 **The speakers are mixed up.** In a new transcript, click **Wrong number of speakers?** and choose how many people speak. Your words and corrections stay. In a checked transcript, use **Who is who**.
 
-**"Not saved" at the top.** With two laptops, the connection is gone. Leave Verbatim open and check the cable. It saves by itself when the other laptop is back.
+**"The sound of this transcript is still on …"** The other laptop was switched off before the sound was copied. You can read and edit. Switch the other laptop on once, with Verbatim open, and the sound comes over.
 
-**The Word file could not be saved.** If a file with that name is open in Word, close it and try again. Or choose another name.
+**"Not saved" at the top.** The change could not be written. Check that the disk is not full, then change something again. Keep Verbatim open until it says **Saved**.
+
+**The Word file could not be saved or updated.** It is probably open in Word. Close it there and save again. Or save it under another name.
 
 **Opening a new version shows the old one.** Only one Verbatim can be open. Close the old one first.
 
@@ -208,5 +280,6 @@ Transcripts are locked to the Windows account. The copies of the sound that Verb
 1. Download `Verbatim-Setup.exe` from https://github.com/thusharpradeep/verbatim/releases/latest
 2. Close Verbatim if it is open.
 3. Run the file. Transcripts, settings, the pedal and the connection to the other laptop stay.
+4. With two laptops, do this on both.
 
 The first time, Verbatim downloads its speech files, about 4 GB. You can pause this. A laptop that only uses another one does not need them.

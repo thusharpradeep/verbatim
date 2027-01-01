@@ -5,6 +5,7 @@
 | CrispASR 0.8.61 (`engine/*.dll`, `engine/gpu`) | CrispStrobe, with ggml and whisper.cpp | MIT |
 | whisper.cpp 1.8.3 with our changes (`engine/deep.exe`, `engine/deep-gpu.exe`; the changes are in `deep/`) | ggml-org | MIT |
 | ONNX Runtime 1.32.0 | Microsoft | MIT |
+| Edge-Punct-Casing (`assets/punct`, built into the program): the files of `sherpa-onnx-online-punct-en-2024-08-06` from the "punctuation-models" release of k2-fsa/sherpa-onnx | its authors, converted by k2-fsa | Apache 2.0 |
 | FFmpeg (`engine/ffmpeg.exe`, "essentials" build by gyan.dev) | the FFmpeg developers | GPL version 3. Source: ffmpeg.org and gyan.dev |
 | Visual C++ runtime, WebView2 loader | Microsoft | Microsoft redistributable terms |
 | Instrument Sans, Source Serif 4 | their authors | SIL Open Font License |

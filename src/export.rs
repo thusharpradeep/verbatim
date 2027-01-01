@@ -1,5 +1,6 @@
 use crate::assign::join;
 use crate::store::Doc;
+use crate::style::{pieces, House};
 use std::io::Write;
 use std::path::Path;
 
@@ -16,48 +17,51 @@ fn who(d: &Doc, i: i32) -> &str {
 fn caution(d: &Doc) -> Option<String> {
     match d.to_review() {
         0 => None,
-        1 => Some("1 line is still marked for review.".into()),
-        n => Some(format!("{n} lines are still marked for review.")),
+        1 => Some("1 place is still marked for review.".into()),
+        n => Some(format!("{n} places are still marked for review.")),
     }
 }
 
-pub fn write(d: &Doc, path: &Path, times: bool) -> Result<(), String> {
+pub fn write(d: &Doc, path: &Path, times: bool, h: &House) -> Result<(), String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let r = match ext.as_str() {
-        "docx" => docx(d, path, times),
-        "srt" => std::fs::write(path, srt(d)).map_err(|e| e.to_string()),
-        "txt" => std::fs::write(path, txt(d, times)).map_err(|e| e.to_string()),
+        "docx" => docx(d, path, times, h),
+        "srt" => std::fs::write(path, srt(d, h)).map_err(|e| e.to_string()),
+        "txt" => std::fs::write(path, txt(d, times, h)).map_err(|e| e.to_string()),
         _ => Err("Choose a name ending in .docx, .txt or .srt".into()),
     };
     r.map_err(|e| format!("The file could not be saved. If it is open in another program, close it and try again.\n{e}"))
 }
 
-pub fn txt(d: &Doc, times: bool) -> String {
+pub fn txt(d: &Doc, times: bool, h: &House) -> String {
     let mut s = format!("{}\r\nLength {}\r\n", d.name, clock(d.ms));
     if let Some(c) = caution(d) {
         s += &format!("{c}\r\n")
     }
     s += "\r\n";
-    for r in &d.rows {
+    for p in pieces(d, h) {
         if times {
-            s += &format!("[{}] ", clock(r.s))
+            s += &format!("[{}] ", clock(p.s))
         }
-        s += &format!("{}: {}\r\n\r\n", who(d, r.spk), r.text);
+        if p.first {
+            s += &format!("{}: ", who(d, p.spk))
+        }
+        s += &format!("{}\r\n\r\n", p.text);
     }
     s
 }
 
-pub fn srt(d: &Doc) -> String {
+pub fn srt(d: &Doc, h: &House) -> String {
     let t = |ms: i64| format!("{},{:03}", clock(ms), ms.max(0) % 1000);
     let mut s = String::new();
     let mut n = 0;
     let mut last = -1;
-    for r in &d.rows {
+    for r in d.rows.iter().filter(|r| r.counts()) {
         let mut put = |a: i64, b: i64, x: &str| {
             n += 1;
             let name = if r.spk != last { format!("{}: ", who(d, r.spk)) } else { String::new() };
             last = r.spk;
-            s += &format!("{n}\r\n{} --> {}\r\n{name}{x}\r\n\r\n", t(a), t(b.max(a + 300)));
+            s += &format!("{n}\r\n{} --> {}\r\n{name}{}\r\n\r\n", t(a), t(b.max(a + 300)), h.show(x));
         };
         if r.words.is_empty() {
             put(r.s, r.e, &r.text);
@@ -77,21 +81,28 @@ pub fn srt(d: &Doc) -> String {
     s
 }
 
-fn docx(d: &Doc, path: &Path, times: bool) -> Result<(), String> {
+fn docx(d: &Doc, path: &Path, times: bool, h: &House) -> Result<(), String> {
     let run = |t: &str, pr: &str| format!("<w:r><w:rPr>{pr}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>", esc(t));
     let mut b = format!("<w:p><w:pPr><w:pStyle w:val=\"Title\"/></w:pPr>{}</w:p>", run(&d.name, ""));
     b += &format!("<w:p><w:pPr><w:pStyle w:val=\"Subtitle\"/></w:pPr>{}</w:p>", run(&format!("Length {}. {}Machine-made transcript. Check it against the recording before relying on it.", clock(d.ms), caution(d).map(|c| c + " ").unwrap_or_default()), ""));
-    let mut last = -1;
-    for r in &d.rows {
+    for r in pieces(d, h) {
         let mut p = String::new();
         if times {
             p += &run(&clock(r.s), "<w:color w:val=\"6B7280\"/><w:sz w:val=\"18\"/>");
             p += "<w:r><w:tab/></w:r>";
         }
-        p += &run(&format!("{}: ", who(d, r.spk)), "<w:b/>");
-        p += &run(&r.text, "");
-        let gap = if r.spk != last { 160 } else { 60 };
-        last = r.spk;
+        if r.first {
+            p += &run(&format!("{}: ", who(d, r.spk)), "<w:b/>");
+        }
+        // The letters of 13th are raised.
+        let mut at = 0;
+        for (x, y) in crate::style::raised(&r.text) {
+            p += &run(&r.text[at..x], "");
+            p += &run(&r.text[x..y], "<w:vertAlign w:val=\"superscript\"/>");
+            at = y;
+        }
+        p += &run(&r.text[at..], "");
+        let gap = if r.first { 160 } else { 60 };
         let ind = if times { "<w:tabs><w:tab w:val=\"left\" w:pos=\"1100\"/></w:tabs>" } else { "" };
         let ind2 = if times { "<w:ind w:left=\"1100\" w:hanging=\"1100\"/>" } else { "" };
         b += &format!("<w:p><w:pPr>{ind}<w:spacing w:before=\"{gap}\" w:after=\"0\" w:line=\"276\" w:lineRule=\"auto\"/>{ind2}</w:pPr>{p}</w:p>");
