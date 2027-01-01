@@ -33,35 +33,41 @@ matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>theme())
 /* ---------- Home ---------- */
 const LANGS=[['en','English'],['ml','Malayalam'],['hi','Hindi'],['ta','Tamil'],['kn','Kannada'],['ar','Arabic'],['es','Spanish'],['fr','French'],['de','German'],['it','Italian'],['pt','Portuguese'],['zh','Chinese'],['ja','Japanese'],['ko','Korean'],['auto','Detect it for me']]
 function seg(opts,val,set,label){const g=h('.seg',{role:'radiogroup','aria-label':label});for(const[v,t]of opts)g.append(h('button',{role:'radio','aria-checked':String(v==val),onclick(){$$('button',g).forEach(b=>b.setAttribute('aria-checked',String(b==this)));set(v)}},t));return g}
-function lanes(){ // the same picture the timeline draws: two voices taking turns
- let s='';const turns=[[0,15,0],[17,24,1],[26,44,0],[45,49,1],[52,70,1],[72,80,0],[79,86,1],[88,100,0]];let r=7
- for(const[a,b,k]of turns)for(let x=a;x<b;x+=1.05){r=(r*73+41)%101;const H=4+r/101*22;s+=`<rect x="${x}%" y="${34+k*38-H/2}%" width=".55%" height="${H}%" rx="2" fill="var(--s${k})" opacity=".9"/>`}
- const t=document.createElement('template');t.innerHTML=`<svg class="lanes" aria-hidden="true" style="stroke:none">${s}</svg>`;return t.content.firstChild}
-function pageArt(){ // a page with two corrections on it
- let t='';[[0,62],[1,84],[1,71],[0,48],[1,90],[1,38]].forEach(([k,w],i)=>{const y=12+i*15;t+=`<rect x="9%" y="${y}%" width="1%" height="9%" rx="2" fill="var(--s${k})"/><rect x="13%" y="${y+2}%" width="${w*.8}%" height="5%" rx="3" fill="currentColor" opacity=".3"/>`});
- t+='<rect x="42%" y="25%" width="14%" height="11%" rx="4" fill="var(--mark)"/><rect x="57%" y="70%" width="18%" height="11%" rx="4" fill="var(--mark)"/>'
- const e=document.createElement('template');e.innerHTML=`<svg class="lanes" aria-hidden="true" style="stroke:none">${t}</svg>`;return e.content.firstChild}
+// The real recording, small: a bar for every moment somebody speaks, on that person's lane, as high as
+// they say much. What lies behind `at` (0 to 1) is in full colour. Ticks are corrections that are left.
+function strip(shape,cls,at=1,ticks=true){const[who,much,left]=(shape||'').split('|'),n=who?.length||0,e=document.createElementNS('http://www.w3.org/2000/svg','svg');e.setAttribute('class','strip '+cls);e.setAttribute('viewBox','0 0 '+Math.max(1,n)*4+' 100');e.setAttribute('preserveAspectRatio','none');e.setAttribute('aria-hidden','true');if(!n)return e
+ const k=Math.min(8,1+Math.max(0,...[...who].map(c=>c=='.'?0:parseInt(c,36)))),top=ticks?13:2,lh=(98-top)/k;let s='';for(let i=0;i<k;i++)s+=`<rect class="base" x="0" y="${top+lh*(i+.5)-.5}" width="${n*4}" height="1"/>`
+ for(let i=0;i<n;i++){if(who[i]!='.'){const p=parseInt(who[i],36),H=lh*(.16+.8*much[i]/9);s+=`<rect x="${i*4}" y="${top+lh*(p%k+.5)-H/2}" width="2.6" height="${H}" fill="var(--s${p%8})"${i/n>=at?' opacity=".34"':''}/>`}if(ticks&&left[i]!='.')s+=`<rect x="${i*4-.7}" y="0" width="4" height="7" style="fill:color-mix(in srgb,var(--k-${{w:'word',p:'who',s:'stop'}[left[i]]}) 78%,var(--ink))"/>`}
+ e.innerHTML=s;return e}
 // "Today 14:20", "Yesterday", "3 March"
 const when_=s=>{const d=new Date(s*1000),n=new Date,day=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime(),k=Math.round((day(n)-day(d))/864e5);return k<=0?'Today '+d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):k==1?'Yesterday':d.toLocaleDateString([],{day:'numeric',month:'long',...(d.getFullYear()!=n.getFullYear()?{year:'numeric'}:{})})}
-async function home(){leave();clearInterval(home.k);S=await api('state');lang=S.settings.language;theme()
+async function home(){leave();clearInterval(home.k);const n=home.n=(home.n||0)+1
+ // what was just left is written down first, so that it is shown here
+ await Promise.race([Promise.allSettled([seat.on,save.all]),new Promise(r=>setTimeout(r,1200))]);S=await api('state');lang=S.settings.language;theme()
  if(S.offline)home.k=setInterval(async()=>{if(!$('.home'))return clearInterval(home.k);const s=await api('state').catch(()=>null);if(s&&!s.offline&&$('.home')&&!$('dialog')){home();toast(`${s.local.server} is connected again`)}},3000)
  if(!S.offline&&S.models.some(m=>m.required&&m.state!='ready'))return setup()
- const choose=async e=>{e?.stopPropagation();const r=await api('pick').catch(fail);if(r?.path)begin(r.path)}
- const list=S.recent.map(m=>{const all=Math.max(m.total||0,m.review),done=all-m.review;return h('.item',h('button.go',{onclick:()=>open(m.id)},h('span.tile'+(m.word?'.page':''),ico(m.word?'page':'wave')),h('span.what',h('b.cut',m.name),h('small',`${when_(m.updated)}, ${clock(m.ms)}, ${count(m.speakers,'speaker')}`),
-   all?h('span.how',h('i.meter',{style:`--p:${done/all*100}%`}),m.review?h('span.due',`${m.review.toLocaleString()} to check`):h('span.fine',ico('ok'),'All checked')):null)),
-  h('button.bare.icon',{'aria-label':'Delete transcript of '+m.name,title:'Delete transcript',async onclick(){if(await confirmBox('Delete this transcript?',`“${m.name}” and your edits to it will be deleted. The recording itself is not touched.`,'Delete')){await api('delete',{id:m.id}).catch(fail);home()}}},ico('bin')))})
+ const choose=async()=>{const r=await api('pick').catch(fail);if(r?.path)begin(r.path)}
+ const left=m=>m.review?h('span.due',`${m.review.toLocaleString()} to check`):m.total?h('span.fine',ico('ok'),'All checked'):null
+ const row=m=>h('.item',h('button.go',{onclick:()=>open(m.id)},h('span.tile'+(m.word?'.page':''),ico(m.word?'page':'wave')),h('span.what',h('b.cut',m.name),h('small',`${clock(m.ms)}, ${count(m.speakers,'speaker')}`)),strip(m.shape,'mini',1,false),h('small.whens',when_(m.updated)),h('span.state',left(m))),
+  h('button.bare.icon',{'aria-label':'Delete transcript of '+m.name,title:'Delete transcript',async onclick(){if(await confirmBox('Delete this transcript?',`“${m.name}” and your edits to it will be deleted. The recording itself is not touched.`,'Delete')){await api('delete',{id:m.id}).catch(fail);home()}}},ico('bin')))
+ // The one worked on last, with the place where it was left.
+ const spot=await api('seat',{id:'',of:S.recent.map(m=>[m.id,m.updated])}).catch(()=>null),last=S.recent.find(m=>m.id==spot?.id)||S.recent[0],done=last&&last.total>0&&!last.review,at=!done&&spot?.ms>0?Math.min(1,spot.ms/last.ms):0
+ const hero=last?h('section.last',h('button.go2',{onclick:()=>open(last.id),'aria-label':'Go on with '+last.name},h('span.lead',h('span.names',h('h1.cut',last.name),h('p',at?`You stopped at ${clock(spot.ms)} of ${clock(last.ms)}. `:`${clock(last.ms)}, ${count(last.speakers,'speaker')}. `,last.review?h('b',`${last.review.toLocaleString()} left to check.`):last.total?'Everything is checked.':null)),h('span.main.big.on',!done&&(at||last.review<last.total)?'Continue':'Open')),
+   last.shape?h('span.tape',strip(last.shape,'',at||1),at?h('i.head',{style:`left:${at*100}%`}):null):null))
+  :h('section.last.hello',h('h1','Check a transcript against its recording'),h('p','Give Verbatim both files. It corrects small mistakes, asks you about the rest and makes a Word file.'))
+ if(!away())busyNow.q=await api('now').catch(()=>null)||busyNow.q;if(!fresh.u)fresh.u=await api('update').catch(()=>null)
+ if(n!=home.n||D)return
  root.replaceChildren(h('main.home',h('header.bar',h('.brand',h('i',h('b')),'Verbatim'),h('button.bare.lanb',{onclick:lanBox},ico('two'),away()?S.local.server:S.local.sharing?'Shared':'Two laptops'),h('button.bare',{onclick:pedalBox},ico('foot'),'Foot pedal'),h('button.bare',{onclick:settings},ico('gear'),'Settings')),
-  h('.desk',h('section.start',h('.newver',{hidden:true}),h('.nowbox',{hidden:true}),away()&&!S.offline&&S.version!=S.mine&&h('.nowcard.away',{role:'status'},h('b.now-t','The two laptops have different versions'),h('p',`This one has ${S.mine}, ${S.local.server} has ${S.version||'an older one'}. Open Verbatim once more on the older one, so that it updates itself.`)),S.offline&&h('.nowcard.away',{role:'status'},h('b.now-t',`${S.offline} is not connected`),h('p','You can go on with every transcript on the right, and save. Only new ones need it: switch it on, open Verbatim there, and plug in the cable or use the same Wi-Fi.')),h('.pair',
-    h('.zone.first',{onclick:()=>proofBox()},pageArt(),h('h1','Check a transcript'),h('p','Give the transcript and its recording. You get a corrected Word file.'),h('button.main',{onclick(e){e.stopPropagation();proofBox()}},'Check a transcript')),
-    h('.zone',{onclick:choose},lanes(),h('h1','Write a new one'),h('p','From a recording or a video: the words, who said them and when.'),h('button.line',{onclick:choose},'Choose a recording'))),
-   h('.ask',h('div',h('.lab','How many people speak?'),seg([[0,'Not sure'],...[1,2,3,4,5,6].map(n=>[n,n])],people,v=>people=v,'How many people speak?')),
-    h('div',h('label',{for:'lang'},'Language'),h('select#lang'.replace('#lang',''),{id:'lang',onchange(){lang=S.settings.language=this.value;api('settings',S.settings)}},LANGS.map(([v,t])=>h('option',{value:v,selected:v==lang},t)))),
-    h('p.soft.note',away()?`Drop a file anywhere. ${S.local.server} does the work, then the transcript is kept on this laptop. Nothing leaves your two laptops.`:'You can also drop a file anywhere. Nothing leaves this computer.')),
-   h('.later')),
-   h('section.past',h('h2','Your transcripts'),h('.list',list.length?list:h('.none',h('span.tile.page',ico('page')),h('p','Finished transcripts are kept here.'),h('button.line',{onclick:()=>begin(null)},'Try the practice conversation')))))));later();fresh.look()}
+  h('.notes',h('.newver',{hidden:true}),h('.nowbox',{hidden:true}),away()&&!S.offline&&S.version!=S.mine&&h('.nowcard.away',{role:'status'},h('b.now-t','The two laptops have different versions'),h('p',`This one has ${S.mine}, ${S.local.server} has ${S.version||'an older one'}. Open Verbatim once more on the older one, so that it updates itself.`)),S.offline&&h('.nowcard.away',{role:'status'},h('b.now-t',`${S.offline} is not connected`),h('p','You can go on with every transcript in the list, and save. Only new ones need it: switch it on, open Verbatim there, and plug in the cable or use the same Wi-Fi.')),h('.later')),
+  hero,
+  h('section.new',h('button.main.big.check',{onclick:()=>proofBox()},ico('page'),'Check a transcript'),h('button.line.big.write',{onclick:choose},ico('wave'),'Write a new one'),
+   h('.opts',h('div',h('.lab','How many people speak?'),seg([[0,'Not sure'],...[1,2,3,4,5,6].map(n=>[n,n])],people,v=>people=v,'How many people speak?')),
+    h('div',h('label',{for:'lang'},'Language'),h('select',{id:'lang',onchange(){lang=S.settings.language=this.value;api('settings',S.settings)}},LANGS.map(([v,t])=>h('option',{value:v,selected:v==lang},t)))))),
+  h('section.past',h('header',h('h2','Your transcripts'),h('p',away()?`Drop a file anywhere to begin. ${S.local.server} does the work, and nothing leaves your two laptops.`:'Drop a file anywhere to begin. Nothing leaves this computer.')),h('.list',S.recent.length?S.recent.map(row):h('.none',h('p','Finished transcripts are kept here. To see how it works first, use the short conversation that comes with Verbatim.'),h('button.line',{onclick:()=>begin(null)},'Try the practice conversation'))))));later();if(!away())busyNow.paint();fresh.draw();fresh.look()}
 /* New versions. Each laptop looks for its own and fetches it behind everything else. */
 const fresh={u:null,
- async look(){const b=$('.newver');if(!b)return;const u=fresh.u=await api('update').catch(()=>null);if(!u||!b.isConnected)return;const s=u.is;b.hidden=s.state!='ready';if(b.hidden||fresh.shown==b)return;fresh.shown=b
+ async look(){if(!$('.newver'))return;const u=await api('update').catch(()=>null);if(u){fresh.u=u;fresh.draw()}},
+ draw(){const b=$('.newver'),u=fresh.u;if(!b||!u)return;const s=u.is;b.hidden=s.state!='ready';if(b.hidden||fresh.shown==b)return;fresh.shown=b
   fill(b,h('.nowcard.rest',{role:'status'},h('b.now-t',`Version ${s.version} is ready`),h('p',s.problem?`${s.problem} Try it here. Your transcripts and settings stay.`:'It installs by itself the next time you open Verbatim. Your transcripts and settings stay.'),h('.two',h('button.main',{onclick(){fresh.now(this)}},'Update now'),s.notes?h('button.bare',{onclick(){box('.small',h('h2',`New in ${s.version}`),h('p',s.notes),h('.end',h('button.main',{autofocus:true,onclick(e){e.target.closest('dialog').close()}},'Close')))}},"What's new"):null)))},
  async now(b){b.disabled=true;b.textContent='Closing…';try{await save.now();await api('update-now')}catch(e){b.disabled=false;b.textContent='Update now';fail(e,'The update cannot start now')}},
  say(u){const s=u.is;return !u.can?'This copy was not installed with the installer, so it cannot update itself.':s.state=='asking'?'Looking…':s.state=='getting'?`Getting version ${s.version}: ${Math.floor(s.done/Math.max(1,s.total)*100)}%`:s.state=='ready'?`Version ${s.version} is ready. It installs the next time you open Verbatim.`:s.state=='problem'?s.problem:s.state=='current'?'This is the newest version.':u.auto?'Not looked yet.':'Turned off.'},
@@ -163,12 +169,12 @@ const tint=(r,a)=>{const k=kinds(r,a);return'.k-'+(only!='all'&&k.includes(only)
 const tintOf=r=>{const x=todo(r)[0];return x?tint(r,x.a):''}
 const col=i=>`--c:var(--s${((i%8)+8)%8})`
 const nameOf=i=>D.speakers[i]?.name||'Unknown'
-function leave(){seat.put();typed=view=live=kept=null;late=[];$('.find')?.stop?.();fixes.on=null;clearInterval(deep.k);film.close();$('.pill')?.remove();$('#toast').replaceChildren();clearInterval(poll);clearInterval(watch);save.now();audio.pause();audio.removeAttribute('src');audio.load();D=V.doc=null;V.draw=null;closeMenu()}
+function leave(){if(D)seat();seat.put();seat.at=null;typed=view=live=kept=null;late=[];$('.find')?.stop?.();fixes.on=null;clearInterval(deep.k);film.close();$('.pill')?.remove();$('#toast').replaceChildren();clearInterval(poll);clearInterval(watch);save.all=save.now();audio.pause();audio.removeAttribute('src');audio.load();D=V.doc=null;V.draw=null;closeMenu()}
 async function open(id,fresh){try{leave();S=await api('state');const d=await api('open',{id,take:!!fresh});let was=null,got=null
   if((d.style||0)<(S.style||0)&&d.rows.length){toast('Putting the text into the house style…');D=d;number();was=snap();D=null;got=await api('tidy',{doc:d}).catch(()=>null);$('#toast').replaceChildren();if(got){d.rows=got.rows;d.style=got.style}}
   D=V.doc=d;undo=[];redo=[];peaks=null;focusRow=stopAt=wanted=null;cur=curW=-1;reach.t=null;number();draw();deep.watch()
   if(got){save();if(got.n+got.gone+got.ask){undo.push(was);$('.un').disabled=false;toast(tidied(got),'Undo',()=>step(undo,redo))}}
-  const at=await api('seat',{id}).catch(()=>null);if(D!=d)return;if(at){kept=at.file?at:null;wordButton();if(!fresh&&!wanted)sit(at)}
+  const at=await api('seat',{id}).catch(()=>null);if(D!=d)return;seat.at=fresh?0:at?.ms||0;if(at){kept=at.file?at:null;wordButton();if(!fresh&&!wanted)sit(at)}
   if(fresh&&d.notes.length)toast(d.notes[0].split('\n')[0])
   const s=await ready(id);if(D!=d)return;peaks=s.peaks;if(s.video)film.open(id);audio.src='/sound/'+id;$('.play').disabled=false;if(at?.ms&&!fresh&&!wanted){audio.currentTime=at.ms/1000;tickUI()}V.draw();if(D.fresh&&nameless())whoIs();if(wanted){const[a,b]=wanted;wanted=null;playFrom(a);stopAt=b??null}
  }catch(e){if(D){$$('.ctl button').forEach(b=>b.disabled=true);fail(e,'The recording cannot be played')}else{await home();if(!e.lost)fail(e)}}}
@@ -183,8 +189,8 @@ addEventListener('beforeunload',e=>{if(save.q.size)e.preventDefault()})
 addEventListener('pagehide',()=>save.now())
 const mark=t=>{const e=$('.saved');if(e){e.textContent=t;e.classList.toggle('ok',t=='Saved')}}
 // Where the user is: the line on the screen and the time. Opening the transcript again goes back there.
-const seat=()=>{if(!D||!$('.sheet'))return;const s=$('.sheet').getBoundingClientRect(),e=document.elementFromPoint(s.left+s.width/2,s.top+s.height*.3)?.closest('.row')||[...els.values()].find(e=>e.getBoundingClientRect().bottom>s.top+60);if(!e)return;seat.v={id:D.id,row:+e.dataset.id,ms:Math.round(wanted?wanted[0]:audio.src?now():0)};clearTimeout(seat.t);seat.t=setTimeout(seat.put,700)}
-seat.put=()=>{clearTimeout(seat.t);const v=seat.v;seat.v=null;if(v)api('seat',v).catch(()=>{})}
+const seat=()=>{if(!D||seat.at==null||!$('.sheet'))return;const s=$('.sheet').getBoundingClientRect(),e=document.elementFromPoint(s.left+s.width/2,s.top+s.height*.3)?.closest('.row')||[...els.values()].find(e=>e.getBoundingClientRect().bottom>s.top+60);if(!e)return;seat.v={id:D.id,row:+e.dataset.id,ms:Math.round(wanted?wanted[0]:audio.src?now():seat.at)};clearTimeout(seat.t);seat.t=setTimeout(seat.put,700)}
+seat.put=()=>{clearTimeout(seat.t);const v=seat.v;seat.v=null;if(v)seat.on=api('seat',v).catch(()=>{})}
 function sit(at){const e=els.get(at.row);if(!e||!at.row)return;e.scrollIntoView({block:'start'});$('.sheet').scrollTop-=$('.sheet').clientHeight*.25;if(at.row!=D.rows[0]?.id)e.animate([{background:'color-mix(in srgb,var(--focus) 20%,transparent)'},{background:'transparent'}],1800)}
 addEventListener('pagehide',()=>{if(D)seat();seat.put()})
 const snap=()=>JSON.stringify({speakers:D.speakers,rows:D.rows,name:D.name})

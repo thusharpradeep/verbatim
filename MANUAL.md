@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.3.1. Verbatim runs on Windows 10 and 11.
+For version 1.3.2. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 
@@ -26,7 +26,8 @@ Recordings stay on your laptop, or go encrypted to the second laptop if you use 
 
 ## The first page
 
-- **Check a transcript**: the large dark box.
+- **The top of the page** shows the transcript you worked on last, as a picture of its recording: one line for each person, a bar wherever somebody speaks. The red line is where you stopped, and the small coloured marks above are corrections that are left. Click **Continue** to go on there.
+- **Check a transcript**: the dark button.
 - **Write a new one**: choose a recording or a video. You can also drop a file anywhere in the window.
 - **How many people speak?** Choose the number if you know it. This makes the speakers more accurate. Otherwise leave it on **Not sure**.
 - **Language**: the language spoken in the recording.
@@ -120,7 +121,7 @@ The first time, the app tells you if something is not checked yet. Those places 
 
 ## Write a new transcript
 
-1. Click **Choose a recording**, or drop the file in the window.
+1. Click **Write a new one** and choose the recording, or drop the file in the window.
 2. Wait for it to finish. Then give the people names on the right under **Speakers**.
 3. Click **Check the next one** to go through the uncertain places.
 4. Click **Export** and choose **Word document**, **Plain text**, **Subtitles for a video** or **Copy all text**. **Include times** adds a time to every paragraph. After a Word document was saved, **Update Word file** and **Ctrl+S** write over it. The small arrow beside that button opens the other choices.

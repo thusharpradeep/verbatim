@@ -3,6 +3,7 @@
 use crate::assign::Row;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -67,6 +68,8 @@ pub struct Seat {
     pub file: String,
     pub times: bool,
     pub plain: bool,
+    /// When the user was there.
+    pub when: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Meta {
@@ -82,6 +85,9 @@ pub struct Meta {
     pub speakers: usize,
     #[serde(default)]
     pub word: bool,
+    /// Who speaks when, how much is said, and where something is left to check (see `shape`).
+    #[serde(default)]
+    pub shape: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -117,6 +123,55 @@ impl Default for Settings {
     fn default() -> Self {
         Settings { language: "en".into(), check: true, gpu: true, deep: "overlaps".into(), deep_gpu: true, gpu_seen: false, uk: true, strict: true, template: String::new(), plan: None, theme: "system".into(), houses: vec![Default::default()], house: String::new() }
     }
+}
+
+/// A small picture of a recording in 180 parts: the speaker of each part, how much is said in it
+/// (1 to 9), and the kind of correction that waits there. Three texts of the same length.
+pub fn shape(d: &Doc) -> String {
+    const N: usize = 180;
+    if d.ms <= 0 {
+        return String::new();
+    }
+    let at = |ms: i64| ((ms.max(0) as i128 * N as i128 / d.ms as i128) as usize).min(N - 1);
+    let mut said = vec![HashMap::<i32, usize>::new(); N];
+    let mut left = vec!['.'; N];
+    for r in &d.rows {
+        if r.words.is_empty() {
+            for b in &mut said[at(r.s)..=at(r.e.max(r.s))] {
+                *b.entry(r.spk).or_default() += 4;
+            }
+        }
+        for w in &r.words {
+            let (from, to) = (at(w.s), at((w.e - 1).max(w.s)));
+            for b in &mut said[from..=to] {
+                *b.entry(r.spk).or_default() += w.t.chars().count() / (to - from + 1) + 1;
+            }
+        }
+        if r.open() > 0 {
+            let kind = |k: &str| match k { "who" => 'p', "stop" => 's', _ => 'w' };
+            for a in r.alts.iter().filter(|a| !a.done && matches!(a.kind.as_str(), "ask" | "who" | "stop")) {
+                left[at(a.s)] = kind(&a.kind);
+            }
+            if r.flags.iter().any(|f| f != "ask") {
+                left[at(r.s)] = if r.flags.iter().all(|f| matches!(f.as_str(), "ask" | "speaker" | "overlap")) { 'p' } else { 'w' };
+            }
+        }
+    }
+    let most = said.iter().flat_map(|b| b.values()).copied().max().unwrap_or(1).max(1);
+    let (mut who, mut much) = (String::new(), String::new());
+    for b in &said {
+        match b.iter().max_by_key(|(k, n)| (**n, -**k)) {
+            Some((k, n)) => {
+                who.push(char::from_digit((*k).clamp(0, 35) as u32, 36).unwrap_or('0'));
+                much.push(char::from_digit((1 + n * 8 / most) as u32, 10).unwrap_or('9'));
+            }
+            None => {
+                who.push('.');
+                much.push('0');
+            }
+        }
+    }
+    format!("{who}|{much}|{}", left.into_iter().collect::<String>())
 }
 
 pub fn now() -> u64 {
@@ -172,21 +227,27 @@ impl Store {
         self.write(&self.dir.join("settings.vbt"), s)
     }
     /// How fast this computer is at each step.
-    pub fn rates(&self) -> std::collections::HashMap<String, f64> {
+    pub fn rates(&self) -> HashMap<String, f64> {
         self.read(&self.dir.join("rates.vbt")).unwrap_or_default()
     }
-    pub fn set_rates(&self, r: &std::collections::HashMap<String, f64>) {
+    pub fn set_rates(&self, r: &HashMap<String, f64>) {
         let _ = self.write(&self.dir.join("rates.vbt"), r);
     }
     /// Where the user was in each transcript, and the Word file it was saved as on this computer.
     pub fn seat(&self, id: &str) -> Seat {
-        self.read::<std::collections::HashMap<String, Seat>>(&self.dir.join("places.vbt")).ok().and_then(|mut m| m.remove(id)).unwrap_or_default()
+        self.read::<HashMap<String, Seat>>(&self.dir.join("places.vbt")).ok().and_then(|mut m| m.remove(id)).unwrap_or_default()
+    }
+    /// The transcript worked on last among these (id, last change), also when it was only listened to.
+    pub fn last_seat(&self, of: &[(String, u64)]) -> Option<(String, Seat)> {
+        let mut m: HashMap<String, Seat> = self.read(&self.dir.join("places.vbt")).unwrap_or_default();
+        let (id, _) = of.iter().rev().max_by_key(|(id, t)| m.get(id).map_or(0, |s| s.when).max(*t))?;
+        Some((id.clone(), m.remove(id).unwrap_or_default()))
     }
     pub fn set_seat(&self, id: &str, f: impl FnOnce(&mut Seat)) -> Result<(), String> {
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _one = ONE.lock();
         let p = self.dir.join("places.vbt");
-        let mut m: std::collections::HashMap<String, Seat> = self.read(&p).unwrap_or_default();
+        let mut m: HashMap<String, Seat> = self.read(&p).unwrap_or_default();
         f(m.entry(safe(id)?.into()).or_default());
         self.write(&p, &m)
     }
@@ -200,7 +261,21 @@ impl Store {
         self.read(&self.dir.join("index.vbt")).unwrap_or_default()
     }
     fn meta(d: &Doc) -> Meta {
-        Meta { id: d.id.clone(), src: d.src.clone(), name: d.name.clone(), ms: d.ms, updated: d.updated, review: d.to_review(), total: d.rows.iter().map(Row::all).sum(), speakers: d.speakers.len(), word: d.word.is_some() }
+        Meta { id: d.id.clone(), src: d.src.clone(), name: d.name.clone(), ms: d.ms, updated: d.updated, review: d.to_review(), total: d.rows.iter().map(Row::all).sum(), speakers: d.speakers.len(), word: d.word.is_some(), shape: shape(d) }
+    }
+    /// Lists made before the pictures had none. Nothing else about them changes.
+    pub fn draw_missing(&self) {
+        for m in self.list().into_iter().filter(|m| m.shape.is_empty() && m.ms > 0) {
+            let Ok(d) = self.get(&m.id) else { continue };
+            let (shape, total) = (shape(&d), d.rows.iter().map(Row::all).sum());
+            let _one = LIST.lock();
+            let mut l = self.list();
+            if let Some(x) = l.iter_mut().find(|x| x.id == m.id && x.shape.is_empty()) {
+                x.shape = shape;
+                x.total = total;
+                let _ = self.write(&self.dir.join("index.vbt"), &l);
+            }
+        }
     }
     /// The list before it is written again. If it cannot be read, it is made from the transcripts,
     /// so that none of them is forgotten.
@@ -322,4 +397,41 @@ fn lock(b: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(windows)]
 fn unlock(b: &[u8]) -> Result<Vec<u8>, String> {
     dpapi::run(b, false)
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+    use crate::assign::Alt;
+    use crate::engine::Word;
+    #[test]
+    fn a_picture_of_who_speaks() {
+        let w = |t: &str, s: i64| Word { t: t.into(), s, e: s + 100, p: 1.0 };
+        let row = |spk, s: i64, words: Vec<Word>| Row { spk, s, e: s + 900, words, ..Default::default() };
+        let mut d = Doc { ms: 180_000, rows: vec![row(0, 0, vec![w("Hello", 0), w("there", 500)]), row(1, 90_000, vec![w("Yes", 90_000)]), row(11, 179_500, vec![])], ..Default::default() };
+        d.rows[1].alts = vec![Alt { kind: "stop".into(), s: 90_000, ..Default::default() }];
+        d.rows[1].flags = vec!["ask".into()];
+        d.rows[2].flags = vec!["speaker".into()];
+        let s = shape(&d);
+        let p: Vec<&str> = s.split('|').collect();
+        assert!(p.len() == 3 && p.iter().all(|x| x.len() == 180), "{s}");
+        let at = |k: usize, i: usize| p[k].as_bytes()[i] as char;
+        assert_eq!((at(0, 0), at(0, 1), at(0, 90), at(0, 179)), ('0', '.', '1', 'b'));
+        assert_eq!((at(1, 0), at(1, 1), at(2, 90), at(2, 179), at(2, 0)), ('9', '0', 's', 'p', '.'));
+        assert_eq!(shape(&Doc::default()), "");
+    }
+    #[test]
+    fn the_one_worked_on_last() {
+        let dir = std::env::temp_dir().join(format!("verbatim-last-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Store::new(dir.clone());
+        let of = |a: u64, b: u64| vec![("a".repeat(20), a), ("b".repeat(20), b)];
+        assert!(s.last_seat(&[]).is_none());
+        assert_eq!(s.last_seat(&of(5, 5)).unwrap().0, "a".repeat(20));
+        s.set_seat(&"b".repeat(20), |x| (x.ms, x.when) = (700, 9)).unwrap();
+        let (id, at) = s.last_seat(&of(5, 5)).unwrap();
+        assert_eq!((id, at.ms), ("b".repeat(20), 700));
+        assert_eq!(s.last_seat(&of(12, 5)).unwrap().0, "a".repeat(20));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

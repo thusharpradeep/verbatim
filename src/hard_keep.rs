@@ -46,7 +46,7 @@ fn doc(id: &str, text: &str, updated: u64) -> Doc {
     Doc { id: id.into(), name: "made up".into(), src: format!("/x/received/{id}/a.wav"), updated, rows: vec![Row { id: 1, text: text.into(), ..Default::default() }], ..Default::default() }
 }
 fn meta(d: &Doc) -> Meta {
-    Meta { id: d.id.clone(), src: d.src.clone(), name: d.name.clone(), ms: 0, updated: d.updated, review: 0, total: 0, speakers: 0, word: false }
+    Meta { id: d.id.clone(), src: d.src.clone(), name: d.name.clone(), ms: 0, updated: d.updated, review: 0, total: 0, speakers: 0, word: false, shape: String::new() }
 }
 fn state(l: Vec<Meta>) -> Value {
     json!({"recent": l, "settings": Settings::default()})

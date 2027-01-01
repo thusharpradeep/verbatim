@@ -162,6 +162,7 @@ impl App {
         a.update.watch(a.home.clone(), a.store.dir.clone(), move || !b.updates_off());
         let b = a.clone();
         std::thread::spawn(move || {
+            b.store.draw_missing();
             b.look_for_card();
             b.models.collect();
         });

@@ -695,8 +695,12 @@ impl App {
             // Where the user is in a transcript belongs to the laptop they sit at.
             "seat" => {
                 let id = b["id"].as_str().unwrap_or("");
+                // Which of these was worked on last, for the top of the first page.
+                if let Ok(of) = serde_json::from_value::<Vec<(String, u64)>>(b["of"].clone()) {
+                    return Ok(self.store.last_seat(&of).map_or(json!({}), |(id, s)| json!({"id": id, "ms": s.ms})));
+                }
                 if let Some(row) = b["row"].as_u64() {
-                    self.store.set_seat(id, |s| (s.row, s.ms) = (row as u32, b["ms"].as_i64().unwrap_or(0)))?;
+                    self.store.set_seat(id, |s| (s.row, s.ms, s.when) = (row as u32, b["ms"].as_i64().unwrap_or(0), crate::store::now()))?;
                 }
                 let s = self.store.seat(id);
                 let file = Path::new(&s.file);
