@@ -6,7 +6,7 @@ use crate::store::{self, Doc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -41,10 +41,21 @@ struct Sending {
     done: u64,
     total: u64,
     began: Option<Instant>,
+    /// Where this connection took over.
+    start: u64,
     stop: bool,
+}
+thread_local! {
+    /// The name of the laptop whose request this thread answers. Empty for this one.
+    static ASKING: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+pub fn asking() -> String {
+    ASKING.with_borrow(|a| a.clone())
 }
 #[derive(Default)]
 pub struct Lan {
+    /// A file that is arriving: from whom, its name, how much of it.
+    incoming: Mutex<Option<(String, String, u64, u64)>>,
     local: Mutex<Local>,
     host: Mutex<Option<Arc<AtomicBool>>>,
     code: Mutex<Option<Code>>,
@@ -53,6 +64,10 @@ pub struct Lan {
     pool: Mutex<Vec<(Pipe, Instant)>>,
     dial: Mutex<Option<Instant>>,
     sending: Mutex<Sending>,
+    /// When the other laptop last answered.
+    good: Mutex<Option<Instant>>,
+    /// Which connection may write each arriving file: the newest. An older one may still hang.
+    writer: Mutex<HashMap<PathBuf, u64>>,
     problem: Mutex<String>,
 }
 
@@ -196,16 +211,21 @@ impl App {
                         return Err("no longer paired".into());
                     }
                     self.lan.seen.lock().unwrap().insert(id.clone(), Instant::now());
-                    self.serve(&mut p, a)?;
+                    let name = self.lan.local.lock().unwrap().guests.iter().find(|g| g.id == id).map(|g| g.name.clone()).unwrap_or_default();
+                    self.serve(&mut p, a, name)?;
                 }
                 Ok(())
             }
         }
     }
 
-    fn serve(self: &Arc<Self>, p: &mut Pipe, a: Ask) -> R<()> {
+    fn serve(self: &Arc<Self>, p: &mut Pipe, a: Ask, name: String) -> R<()> {
         if a.m == "PUT" {
-            return self.receive(p, &a);
+            let r = self.receive(p, &a, &name);
+            if !matches!(&r, Err(e) if e.starts_with("a newer")) {
+                *self.lan.incoming.lock().unwrap() = None;
+            }
+            return r;
         }
         if a.n > 200 << 20 {
             return Err("too long".into());
@@ -213,6 +233,7 @@ impl App {
         let body = p.take(a.n as usize)?;
         let (me, (tx, rx)) = (self.clone(), mpsc::channel());
         std::thread::spawn(move || {
+            ASKING.set(name);
             let _ = tx.send(me.for_guest(&a, &body));
         });
         // Long work, such as reading the sound of a video: say that it goes on.
@@ -263,7 +284,10 @@ impl App {
     }
 
     /// A file comes in: `/recording/<id>/<name>` is kept with its transcript, `/word/<id>/<name>` is not.
-    fn receive(&self, p: &mut Pipe, a: &Ask) -> R<()> {
+    pub fn incoming(&self) -> Value {
+        self.lan.incoming.lock().unwrap().as_ref().map_or(Value::Null, |(by, name, done, total)| json!({"by": by, "name": name, "done": done, "total": total}))
+    }
+    fn receive(&self, p: &mut Pipe, a: &Ask, from: &str) -> R<()> {
         let mut it = a.p.splitn(4, '/').skip(1);
         let (kind, id, name) = (it.next().unwrap_or(""), it.next().unwrap_or(""), plain(it.next().unwrap_or("")));
         let no = |p: &mut Pipe, why: &str| p.tell(&Answer { status: 400, kind: why.into(), ..Default::default() });
@@ -281,16 +305,48 @@ impl App {
             return no(p, "There is not enough free space on the other laptop for this recording.");
         }
         let part = dir.join(format!("{name}.part"));
-        let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-        p.tell(&Answer { status: 100, ..Default::default() })?;
-        let r = p.pour(a.n, |b| f.write_all(b).map_err(|e| e.to_string()));
+        let me = u64::from_le_bytes(link::random());
+        let (mut f, mut done) = {
+            let mut w = self.lan.writer.lock().unwrap();
+            let have = std::fs::metadata(&part).map_or(0, |m| m.len());
+            let from = if a.resume && have <= a.n { have } else { 0 };
+            let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(from == 0).open(&part).map_err(|e| e.to_string())?;
+            f.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+            w.insert(part.clone(), me);
+            (f, from)
+        };
+        p.tell(&Answer { status: 100, n: done, ..Default::default() })?;
+        let r = p.pour(a.n - done, |b| {
+            let w = self.lan.writer.lock().unwrap();
+            if w.get(&part) != Some(&me) {
+                return Err("a newer connection took over".into());
+            }
+            f.write_all(b).map_err(|e| e.to_string())?;
+            done += b.len() as u64;
+            if kind == "recording" {
+                *self.lan.incoming.lock().unwrap() = Some((from.into(), name.clone(), done, a.n));
+            }
+            Ok(())
+        });
         drop(f);
-        if let Err(e) = r.and_then(|_| std::fs::rename(&part, &to).map_err(|e| e.to_string())) {
-            let _ = std::fs::remove_file(&part);
-            let _ = std::fs::remove_dir(&dir);
-            return Err(e);
-        }
+        // What came so far stays, so that it can go on over another connection.
+        r?;
+        self.lan.writer.lock().unwrap().remove(&part);
+        std::fs::rename(&part, &to).map_err(|e| e.to_string())?;
         p.tell(&Answer { status: 200, kind: at, ..Default::default() })
+    }
+
+    /// Files that broke off, and recordings no transcript was made from, do not stay.
+    pub fn tidy_received(&self) {
+        let used: Vec<String> = self.store.list().into_iter().map(|m| m.src).collect();
+        for d in std::fs::read_dir(self.received()).into_iter().flatten().flatten() {
+            for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+                if !used.contains(&f.path().to_string_lossy().into_owned()) {
+                    let _ = std::fs::remove_file(f.path());
+                }
+            }
+            let _ = std::fs::remove_dir(d.path());
+        }
     }
 
     /// The copy of a recording goes with the last transcript made from it.
@@ -343,10 +399,26 @@ impl App {
         }
         None
     }
+    /// Wi-Fi may go while the cable stays, or the other way round. As long as the other laptop
+    /// answered a moment ago, look for another way to it before giving up.
+    fn again(&self, began: Instant) -> bool {
+        let fresh = self.lan.good.lock().unwrap().is_some_and(|t| t.elapsed().as_secs() < 90);
+        let go = fresh && began.elapsed().as_secs() < 25;
+        if go {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        go
+    }
     fn ask(&self, peer: &Peer, m: &str, path: &str, range: Option<&str>, body: &[u8]) -> R<(Answer, Vec<u8>)> {
-        let q = Ask { m: m.into(), p: path.into(), range: range.map(String::from), n: body.len() as u64 };
+        let q = Ask { m: m.into(), p: path.into(), range: range.map(String::from), n: body.len() as u64, resume: false };
+        let once = ["/api/start", "/api/proof", "/api/relabel", "/api/deep-take"].contains(&path);
+        let began = Instant::now();
         loop {
-            let (mut p, used) = self.pipe(peer)?;
+            let mut p = match self.pipe(&self.server().filter(|s| s.id == peer.id).unwrap_or(peer.clone())) {
+                Ok(p) => p.0,
+                Err(_) if self.again(began) => continue,
+                Err(e) => return Err(e),
+            };
             let r = p.tell(&q).and_then(|_| p.send(body)).and_then(|_| loop {
                 let a: Answer = p.hear()?;
                 if a.status != 102 {
@@ -356,12 +428,26 @@ impl App {
             });
             match r {
                 Ok(r) => {
+                    *self.lan.good.lock().unwrap() = Some(Instant::now());
                     self.lan.pool.lock().unwrap().push((p, Instant::now()));
                     return Ok(r);
                 }
-                // A connection that lay idle may be gone without notice. These can be asked twice.
-                Err(_) if used && !["/api/start", "/api/proof", "/api/relabel", "/api/deep-take"].contains(&path) => continue,
-                Err(_) => return Err(LOST.into()),
+                Err(_) => {
+                    // The others went the same way.
+                    self.lan.pool.lock().unwrap().clear();
+                    if once {
+                        // It may have begun although the answer was lost. Do not begin it twice.
+                        let (_, j) = self.ask(peer, "POST", "/api/job", None, b"{}")?;
+                        let v: Value = serde_json::from_slice(&j).unwrap_or_default();
+                        if v["state"] == json!("running") && path != "/api/deep-take" {
+                            return Ok((Answer { status: 200, ..Default::default() }, json!({"job": v["n"]}).to_string().into_bytes()));
+                        }
+                        return Err(LOST.into());
+                    }
+                    if !self.again(began) {
+                        return Err(LOST.into());
+                    }
+                }
             }
         }
     }
@@ -379,33 +465,45 @@ impl App {
     }
 
     /// Send a file over and get the path it has there.
-    fn hand_over(&self, peer: &Peer, kind: &str, id: &str, name: &str, mut from: impl Read, n: u64) -> R<String> {
+    fn hand_over(&self, peer: &Peer, kind: &str, id: &str, name: &str, mut from: impl Read + Seek, n: u64) -> R<String> {
         *self.lan.sending.lock().unwrap() = Sending { on: true, name: name.into(), total: n, began: Some(Instant::now()), ..Default::default() };
-        let r = (|| {
+        let mut turn = |first: bool| -> R<String> {
             let gone = |_| LOST.to_string();
+            let now = self.server().filter(|s| s.id == peer.id).unwrap_or(peer.clone());
             // For a large file, see first whether a cable was plugged in since.
-            let mut p = match (n > 50_000_000).then(|| self.best(peer)).flatten() {
+            let mut p = match (n > 50_000_000 || !first).then(|| self.best(&now)).flatten() {
                 Some(p) => p,
                 None => {
                     self.lan.pool.lock().unwrap().clear();
-                    self.pipe(peer)?.0
+                    self.pipe(&now)?.0
                 }
             };
-            p.tell(&Ask { m: "PUT".into(), p: format!("/{kind}/{id}/{name}"), range: None, n }).map_err(gone)?;
+            p.tell(&Ask { m: "PUT".into(), p: format!("/{kind}/{id}/{name}"), range: None, n, resume: true }).map_err(gone)?;
             let a: Answer = p.hear().map_err(gone)?;
             match a.status {
                 200 => return Ok(a.kind),
                 100 => {}
                 _ => return Err(a.kind),
             }
-            let (mut b, mut left) = (vec![0; 1 << 20], n);
+            let unread = |e| format!("The recording could not be read. {e}");
+            from.seek(SeekFrom::Start(a.n)).map_err(unread)?;
+            // Small pieces and little patience: going on over another way costs almost nothing.
+            p.patience(Duration::from_secs(3));
+            let (mut b, mut left) = (vec![0; 256 << 10], n - a.n.min(n));
+            {
+                let mut s = self.lan.sending.lock().unwrap();
+                s.done = a.n;
+                s.start = a.n;
+                s.began = Some(Instant::now());
+            }
             while left > 0 {
-                let k = from.read(&mut b).map_err(|e| format!("The recording could not be read. {e}"))?.min(left as usize);
+                let k = from.read(&mut b).map_err(unread)?.min(left as usize);
                 if k == 0 {
                     return Err("The recording changed while it was being sent. Try again.".into());
                 }
                 p.send(&b[..k]).map_err(gone)?;
                 left -= k as u64;
+                *self.lan.good.lock().unwrap() = Some(Instant::now());
                 let mut s = self.lan.sending.lock().unwrap();
                 s.done += k as u64;
                 if s.stop {
@@ -413,9 +511,28 @@ impl App {
                 }
             }
             let a: Answer = p.hear().map_err(gone)?;
+            p.patience(Duration::from_secs(9));
             self.lan.pool.lock().unwrap().push((p, Instant::now()));
             Ok(a.kind)
-        })();
+        };
+        // If the connection breaks, go on over whatever is left, for up to two minutes without any progress.
+        let (mut first, mut last, mut since) = (true, 0, Instant::now());
+        let r = loop {
+            let r = turn(first);
+            first = false;
+            let (done, stop) = {
+                let s = self.lan.sending.lock().unwrap();
+                (s.done, s.stop)
+            };
+            if done > last {
+                (last, since) = (done, Instant::now());
+            }
+            match r {
+                Err(e) if e == LOST && !stop && last > 0 && since.elapsed().as_secs() < 120 => std::thread::sleep(Duration::from_millis(700)),
+                Err(_) if stop => break Err("stopped".into()),
+                r => break r,
+            }
+        };
         self.lan.sending.lock().unwrap().on = false;
         r
     }
@@ -432,7 +549,7 @@ impl App {
         let b = if txt { std::fs::read(p).map_err(|_| "That file could not be opened.".to_string())? } else { crate::word::File::open(p)?.0 };
         let name = format!("{}.{}", p.file_stem().and_then(|s| s.to_str()).unwrap_or("Transcript"), if txt { "txt" } else { "docx" });
         let id = link::hex(&link::random::<10>());
-        self.hand_over(peer, "word", &id, &name, &b[..], b.len() as u64)
+        self.hand_over(peer, "word", &id, &name, std::io::Cursor::new(&b), b.len() as u64)
     }
 
     /// Everything the window asks for while another laptop works.
@@ -533,6 +650,7 @@ impl App {
                 self.local(|l| l.pedals = b.clone())?;
                 Ok(json!({}))
             }
+            "now" => Ok(self.now()),
             "link" => Ok(self.lan_state(b["code"] == json!(true))),
             "link-share" => {
                 self.share(b["on"] == json!(true)).inspect_err(|_| {
@@ -579,7 +697,7 @@ impl App {
             "link-sending" => {
                 let s = self.lan.sending.lock().unwrap();
                 let secs = s.began.map_or(0.0, |t| t.elapsed().as_secs_f64());
-                Ok(json!({"on": s.on, "name": s.name, "done": s.done, "total": s.total, "speed": if secs > 0.5 { s.done as f64 / secs } else { 0.0 }}))
+                Ok(json!({"on": s.on, "name": s.name, "done": s.done, "total": s.total, "speed": if secs > 0.5 { s.done.saturating_sub(s.start) as f64 / secs } else { 0.0 }}))
             }
             "link-stop" => {
                 self.lan.sending.lock().unwrap().stop = true;

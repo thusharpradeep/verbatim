@@ -41,6 +41,8 @@ pub struct Job {
     pub p: f32,
     pub text: Vec<Value>,
     pub problem: String,
+    /// The other laptop that asked for it, if one did.
+    pub by: String,
 }
 
 /// The deep check runs behind the transcript, one recording at a time.
@@ -147,6 +149,7 @@ impl App {
         let _ = std::fs::create_dir_all(&sounds);
         let a = Arc::new(App { sounds, making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
         a.tidy_sound();
+        a.tidy_received();
         a.lan_start();
         let b = a.clone();
         std::thread::spawn(move || {
@@ -438,13 +441,43 @@ impl App {
         })
     }
 
+    /// What this computer is doing right now, for its own screen.
+    pub fn now(&self) -> Value {
+        let job = {
+            let j = self.job.lock().unwrap();
+            json!({"n": j.n, "name": j.name, "kind": j.kind, "state": j.state, "stage": j.stage, "p": j.p, "by": j.by})
+        };
+        let (id, stage, since, done, waiting) = {
+            let b = self.behind.lock().unwrap();
+            (b.id.clone(), b.stage.clone(), b.since, b.done, b.queue.len())
+        };
+        let deep = (!id.is_empty()).then(|| {
+            let (left, total) = self.store.found(&id).map_or((0, 0), |f| (f.todo.len(), f.total));
+            let eta = (stage.starts_with("deep") && done > 1).then(|| since.map_or(0.0, |s| s.elapsed().as_secs_f32()) / done as f32 * left as f32);
+            let name = self.store.list().into_iter().find(|m| m.id == id).map(|m| m.name);
+            json!({"name": name, "stage": stage, "left": left, "total": total, "eta": eta, "waiting": waiting})
+        });
+        json!({"job": job, "deep": deep, "incoming": self.incoming()})
+    }
+    /// The same for the icon in the taskbar: nothing, unknown (-1) or a part of 100.
+    pub fn bar(&self) -> Option<i64> {
+        {
+            let j = self.job.lock().unwrap();
+            if j.state == "running" {
+                return Some(if j.p < 0.0 { -1 } else { (j.p * 100.0) as i64 });
+            }
+        }
+        let b = self.behind.lock().unwrap();
+        (!b.id.is_empty()).then_some(-1)
+    }
+
     fn launch(self: &Arc<Self>, id: &str, name: &str, kind: &str, work: impl FnOnce(&Arc<App>) -> R<()> + Send + 'static) -> R<Value> {
         let mut j = self.job.lock().unwrap();
         if j.state == "running" {
             return Err("Verbatim is already working on a recording.".into());
         }
         let n = j.n + 1;
-        *j = Job { n, id: id.into(), name: name.into(), kind: kind.into(), state: "running".into(), stage: "sound".into(), p: 0.0, ..Default::default() };
+        *j = Job { n, id: id.into(), name: name.into(), kind: kind.into(), state: "running".into(), stage: "sound".into(), p: 0.0, by: crate::lan::asking(), ..Default::default() };
         drop(j);
         // The main work goes first; the deep check picks up again afterwards.
         self.halt(None, true);

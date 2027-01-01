@@ -46,7 +46,7 @@ async function home(){leave();try{S=await api('state')}catch(e){if(e.lost)return
  const list=S.recent.map(m=>h('.item',h('button.go',{onclick:()=>open(m.id)},h('b.cut',m.name),h('small',`${m.word?'Checked transcript, ':''}${clock(m.ms)}, ${count(m.speakers,'speaker')}`),m.review?[' ',h('span.due',`${m.review} to check`)]:''),
   h('button.bare.icon',{'aria-label':'Delete transcript of '+m.name,title:'Delete transcript',async onclick(){if(await confirmBox('Delete this transcript?',`“${m.name}” and your edits to it will be deleted. The recording itself is not touched.`,'Delete')){await api('delete',{id:m.id}).catch(fail);home()}}},ico('bin'))))
  root.replaceChildren(h('main.home',h('header.bar',h('.brand',h('i',h('b')),'Verbatim'),h('button.bare.lanb',{onclick:lanBox},ico('two'),away()?S.local.server:S.local.sharing?'Shared':'Two laptops'),h('button.bare',{onclick:pedalBox},ico('foot'),'Foot pedal'),h('button.bare',{onclick:settings},ico('gear'),'Settings')),
-  h('.desk',h('section.start',h('.pair',
+  h('.desk',h('section.start',h('.nowbox',{hidden:true}),h('.pair',
     h('.zone.first',{onclick:()=>proofBox()},pageArt(),h('h1','Check a transcript'),h('p','Give the transcript and its recording. Mistakes are corrected, and you get a Word file.'),h('button.main',{onclick(e){e.stopPropagation();proofBox()}},'Check a transcript')),
     h('.zone',{onclick:choose},lanes(),h('h1','Write a new one'),h('p','From a recording or a video: the words, who said them and when.'),h('button.line',{onclick:choose},'Choose a recording'))),
    h('p.soft.note',away()?`Drop a file anywhere. The work is done by ${S.local.server}. Nothing leaves your two laptops.`:'Drop a file anywhere. Nothing leaves this computer.'),
@@ -54,6 +54,20 @@ async function home(){leave();try{S=await api('state')}catch(e){if(e.lost)return
     h('div',h('label',{for:'lang'},'Language'),h('select#lang'.replace('#lang',''),{id:'lang',onchange(){lang=S.settings.language=this.value;api('settings',S.settings)}},LANGS.map(([v,t])=>h('option',{value:v,selected:v==lang},t))))),
    h('.later')),
    h('section.past',h('h2','Your transcripts'),h('.list',list.length?list:h('p.soft',{style:'padding:0 12px'},'Finished transcripts are kept here. To see how it works first, ',h('button',{style:'all:unset;cursor:pointer;text-decoration:underline;color:var(--ink)',onclick:()=>begin(null)},'try the practice conversation'),'.'))))));later()}
+// What this laptop is busy with, also when the other laptop asked for it.
+const busyNow={q:null,t:0,
+ async look(){if(away()||!$('.nowbox'))return;const q=await api('now').catch(()=>null);if(!q)return;const was=busyNow.q;busyNow.q=q;busyNow.paint()
+  if(was?.job.state=='running'&&q.job.state!='running'&&$('.home')&&!$('dialog'))home()},
+ // Time left in this step, from how fast it went so far.
+ left(j){const k=j.n+j.stage,b=busyNow;if(b.k!=k||j.p<b.p0){b.k=k;b.p0=j.p;b.t0=Date.now()}const s=(Date.now()-b.t0)/1000,d=j.p-b.p0;return s>6&&d>.015?', '+deep.left(s*(1-j.p)/d):''},
+ card(){const q=busyNow.q;if(!q)return null;const j=q.job,f=q.incoming,d=q.deep,row=(title,name,line,p)=>h('.nowcard',{role:'status'},h('b.now-t',title),h('p.cut',name),h('i.meter'+(p==null?'.busy':''),p==null?{}:{style:`--p:${p*100}%`}),h('p.num.now-l',line))
+  if(f)return row(`Receiving from ${f.by}`,f.name,`${gb(f.done)} of ${gb(f.total)}`,f.done/f.total)
+  if(j.state=='running')return row(j.by?`Working for ${j.by}`:'Working',j.name,(STEPS[j.stage]||'Getting ready')+(j.p>0?` ${Math.floor(j.p*100)}%`:'')+(j.p>0?busyNow.left(j):''),j.p>0?j.p:null)
+  if(d){const n=d.total-d.left,go=d.total&&/^deep/.test(d.stage);return row('Deep check, people talking at once',d.name||'',go?`${n} of ${d.total} places${d.eta!=null?', '+deep.left(d.eta):''}`:'Getting ready',go?n/d.total:null)}
+  if(j.by&&j.n)return h('.nowcard.rest',{role:'status'},h('b.now-t',j.state=='done'?`Finished for ${j.by}`:j.state=='cancelled'?`${j.by} stopped it`:`It did not work. ${j.by} sees why.`),h('p.cut',j.name))
+  return null},
+ paint(){for(const b of $$('.nowbox')){const c=busyNow.card()||(b.dataset.idle?h('.nowcard.rest',h('b.now-t','Nothing to do right now'),h('p',b.dataset.idle)):null);b.hidden=!c;fill(b,c)}}}
+setInterval(()=>busyNow.look(),1000)
 // Optional files may still be on their way after the first page opens.
 function later(){clearInterval(watch);const draw=()=>{const b=$('.home .later');if(!b)return clearInterval(watch);const f=S.fetch;fill(b,f.running||f.problem?h('.hint',h('b',f.running?'Getting the optional files':'The optional files are not complete'),fetchBar(draw)):null);if(!f.running&&!f.problem)clearInterval(watch)};draw();if(S.fetch.running||S.fetch.problem)watchFiles(draw)}
 async function begin(path,again,of){try{const r=path||of?await sent(api('start',{path:path||undefined,of,speakers:people,language:lang,again})):await api('sample')
@@ -375,7 +389,7 @@ function tickUI(follow){if(!D||!$('.clock'))return;film.sync();const t=now();if(
  let i=-1;for(let a=0,b=D.rows.length-1;a<=b;){const m=a+b>>1;if(D.rows[m].s<=t){i=m;a=m+1}else b=m-1}
  const r=D.rows[i],w=r&&t<=r.e+250?r.words.findLastIndex(w=>w.s<=t+40):-1,far=from();if(far!=ahead.at){ahead.at=far;ahead()}if(i==cur&&w==curW)return
  $('.now',root)?.classList.remove('now');const e=r&&els.get(r.id),x=e&&$('.text',e);if(w>=0&&!x.dirty)x.children[w]?.classList.add('now')
- if(i!=cur&&follow&&e&&!$('.text:focus')&&!focusRow){const b=e.getBoundingClientRect(),s=$('.sheet').getBoundingClientRect();if(b.top<s.top+50||b.bottom>s.bottom-90)$('.sheet').scrollTo({top:$('.sheet').scrollTop+b.top-s.top-s.height*.3,behavior:'smooth'})}
+ if(i!=cur&&follow&&e&&!$('.text:focus')&&!focusRow&&!$('dialog')){const b=e.getBoundingClientRect(),s=$('.sheet').getBoundingClientRect();if(b.top<s.top+50||b.bottom>s.bottom-90)$('.sheet').scrollTo({top:$('.sheet').scrollTop+b.top-s.top-s.height*.3,behavior:'smooth'})}
  cur=i;curW=w}
 function boost(){boost.on=!boost.on;$('.boost').setAttribute('aria-pressed',String(boost.on));if(!boost.ctx){const c=boost.ctx=new AudioContext,s=c.createMediaElementSource(audio),k=c.createDynamicsCompressor(),g=c.createGain();k.threshold.value=-46;k.ratio.value=9;k.knee.value=14;k.attack.value=.004;k.release.value=.22;g.gain.value=3.2;boost.s=s;boost.k=k;k.connect(g).connect(c.destination)}
  boost.s.disconnect();boost.s.connect(boost.on?boost.k:boost.ctx.destination);boost.ctx.resume()}
@@ -443,12 +457,12 @@ async function gone(){leave();S.local=await api('link').catch(()=>S.local||{});t
  root.replaceChildren(h('main.setup.gone',h('div',h('h1',`Looking for ${n}`),h('ul',h('li','Is it switched on, with the lid open?'),h('li','Is Verbatim open on it?'),h('li','Is the cable in both laptops?')),h('p.soft','This page goes away by itself once it answers.'),h('.end.row2',h('button.line',{async onclick(){await api('link-use',{on:false});home()}},'Work on this laptop instead'),h('button.main',{onclick:()=>home()},'Try now')))))
  const t=setInterval(async()=>{if(!$('.gone'))return clearInterval(t);try{await api('job');clearInterval(t);if($('.gone')&&!$('dialog'))home()}catch{}},2500)}
 async function lanBox(at){let l=await api('link').catch(fail);if(!l)return;let page=at=='use'?'use':l.using?'using':l.sharing||l.share?'share':'pick',found=null,pick=null,hand=false,busy=false
- const d=box('.lan',h('div')),draw=()=>fill(d,({pick:start,share:shared,use:search,using:inUse})[page]())
+ const d=box('.lan',h('div')),draw=()=>{fill(d,({pick:start,share:shared,use:search,using:inUse})[page]());busyNow.paint()}
  const work=async f=>{if(busy)return;busy=true;draw();try{await f()}catch(e){fail(e)}busy=false;if(d.isConnected)draw()}
  const start=()=>[h('h2','Two laptops'),h('p','One laptop can do the heavy work while the other is used, with its own foot pedal and files. Connect them with a network cable, or use the same Wi-Fi. Everything between them is encrypted.'),
   h('.roles',h('button.role',{disabled:busy,onclick:()=>{page='use';look();draw()}},h('b','I sit at this laptop'),h('span','The other one does the work.')),h('button.role',{disabled:busy,onclick:()=>work(async()=>{l=await api('link-share',{on:true});page='share'})},h('b','This laptop does the work'),h('span',busy?'Waiting for Windows…':'Windows asks once whether to let the other laptop in. Choose Yes.'))),
   h('.end',h('button.main',{onclick:()=>d.close()},'Close'))]
- const shared=()=>[h('h2',`${l.name} does the work`),l.sharing?[h('p','On the other laptop, open Verbatim, choose Two laptops, then “I sit at this laptop”. It asks for this code:'),h('p.code.num',{'aria-label':'Code '+(l.code||'')},l.code?l.code.slice(0,3)+' '+l.code.slice(3):'… …'),h('p',`Keep Verbatim open and the lid up here. ${l.addresses?.length?'Address, if it is asked for: '+l.addresses.join(' or '):'No network yet. Plug in the cable.'}`)]:h('p',l.problem||'Sharing is not running.'),
+ const shared=()=>[h('h2',`${l.name} does the work`),l.sharing&&l.guests.length?h('.nowbox',{hidden:true,'data-idle':'It starts by itself when the other laptop asks.'}):null,l.sharing?[l.guests.length?h('p.soft','To connect one more laptop:'):null,h('p','On the other laptop, open Verbatim, choose Two laptops, then “I sit at this laptop”. It asks for this code:'),h('p.code.num',{'aria-label':'Code '+(l.code||'')},l.code?l.code.slice(0,3)+' '+l.code.slice(3):'… …'),h('p',`Keep Verbatim open and the lid up here. ${l.addresses?.length?'Address, if it is asked for: '+l.addresses.join(' or '):'No network yet. Plug in the cable.'}`)]:h('p',l.problem||'Sharing is not running.'),
   l.guests.map(g=>h('.set',h('div',h('b',g.name),h('small',g.on?'Connected':'Not connected now')),h('button.line',{onclick:()=>work(async()=>{l=await api('link-forget',{id:g.id})})},'Remove'))),
   h('.end',h('button.line',{disabled:busy,onclick:()=>work(async()=>{l=await api('link-share',{on:false});page='pick'})},'Stop sharing'),l.sharing?null:h('button.line',{disabled:busy,onclick:()=>work(async()=>{l=await api('link-share',{on:true})})},'Try again'),h('button.main',{onclick:()=>d.close()},'Close'))]
  const look=()=>{found=null;api('link-find').then(r=>{found=r;if(r.length==1&&!pick)pick=r[0];if(d.isConnected&&page=='use'){draw();$('.codein',d)?.focus()}}).catch(fail)}
@@ -478,4 +492,4 @@ addEventListener('keydown',e=>{if(e.key=='Escape'&&closeMenu()){menu.back?.focus
  else if(e.ctrlKey&&k=='f'){e.preventDefault();find()}
  else if(e.ctrlKey&&k=='s'){e.preventDefault();D.word?saveWord():exportMenu($('.top .main'))}
  else if(e.ctrlKey&&!typing&&(k=='z'||k=='y')){e.preventDefault();k=='z'&&!e.shiftKey?step(undo,redo):step(redo,undo)}})
-api('link').then(l=>{S.local=l;return api('job')}).then(j=>j.state=='running'?working():home()).catch(e=>{e.lost?gone():root.textContent=e.message})
+api('link').then(l=>{S.local=l;return api('job')}).then(j=>j.state=='running'&&(!j.by||away())?working():home()).catch(e=>{e.lost?gone():root.textContent=e.message})

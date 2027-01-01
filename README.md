@@ -30,7 +30,9 @@ Use this when the laptop you sit at is too slow. Connect both with a network cab
 
 The second laptop needs none of the speech files. Afterwards both find each other by themselves. Keep Verbatim open and the lid up on the one that works; set Windows to do nothing when the lid closes if you want it shut.
 
-If the cable comes out, your changes wait and are saved when it is back.
+The laptop that works shows what it is doing and how far it is, also on its icon in the taskbar.
+
+With both Wi-Fi and a cable, Verbatim uses the quicker one. If one of them goes, it carries on over the other, and a recording that was being sent goes on where it stopped. If both are gone, the work itself carries on, and your changes wait until the connection is back.
 
 ## Privacy
 

@@ -71,6 +71,10 @@ impl Pipe {
         }
         Ok(Pipe { s, n: h.into_transport_mode().map_err(e)?, got: vec![], at: 0, raw: vec![] })
     }
+    /// How long a write may hang before the connection counts as broken.
+    pub fn patience(&self, t: Duration) {
+        let _ = self.s.set_write_timeout(Some(t));
+    }
     pub fn send(&mut self, data: &[u8]) -> R<()> {
         let mut out = Vec::with_capacity(data.len() + data.len() / PIECE * 18 + 64);
         for p in data.chunks(PIECE) {
@@ -137,6 +141,9 @@ pub struct Ask {
     pub p: String,
     #[serde(default)]
     pub range: Option<String>,
+    /// A broken off file may go on where it stopped.
+    #[serde(default)]
+    pub resume: bool,
     /// Bytes that follow.
     pub n: u64,
 }
@@ -152,8 +159,8 @@ fn dial(to: SocketAddr) -> R<TcpStream> {
     let s = TcpStream::connect_timeout(&to, Duration::from_millis(1500)).map_err(e)?;
     let _ = s.set_nodelay(true);
     // The working laptop says every few seconds that it is still there.
-    let _ = s.set_read_timeout(Some(Duration::from_secs(20)));
-    let _ = s.set_write_timeout(Some(Duration::from_secs(20)));
+    let _ = s.set_read_timeout(Some(Duration::from_secs(9)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(9)));
     Ok(s)
 }
 pub fn open(peer: &Peer, to: SocketAddr) -> R<Pipe> {

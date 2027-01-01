@@ -9,7 +9,7 @@ use tao::dpi::{LogicalSize, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::platform::windows::{IconExtWindows, WindowExtWindows};
-use tao::window::{Icon, WindowBuilder};
+use tao::window::{Icon, ProgressBarState, ProgressState, WindowBuilder};
 use wry::http::{header, Request, Response};
 use wry::{DragDropEvent, WebContext, WebViewBuilder};
 
@@ -97,6 +97,7 @@ impl Shell for Win {
 
 enum Ui {
     Js(String),
+    Bar(Option<i64>),
 }
 
 pub fn run(home: PathBuf, data: PathBuf) {
@@ -160,11 +161,32 @@ pub fn run(home: PathBuf, data: PathBuf) {
         }
     };
     win.set_visible(true);
+    // Show the work on the taskbar icon too, for when the window is not in front.
+    let (a, tx) = (app.clone(), el.create_proxy());
+    std::thread::spawn(move || {
+        let mut last = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            let now = a.bar();
+            if now != last && tx.send_event(Ui::Bar(now)).is_err() {
+                return;
+            }
+            last = now;
+        }
+    });
     el.run(move |ev, _, flow| {
         *flow = ControlFlow::Wait;
         match ev {
             Event::UserEvent(Ui::Js(s)) => {
                 let _ = view.evaluate_script(&s);
+            }
+            Event::UserEvent(Ui::Bar(p)) => {
+                let (state, progress) = match p {
+                    None => (ProgressState::None, 0),
+                    Some(p) if p < 0 => (ProgressState::Indeterminate, 0),
+                    Some(p) => (ProgressState::Normal, p.clamp(1, 100) as u64),
+                };
+                win.set_progress_bar(ProgressBarState { state: Some(state), progress: Some(progress), desktop_filename: None });
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.close();
