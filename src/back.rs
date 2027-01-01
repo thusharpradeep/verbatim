@@ -107,6 +107,20 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
             }
         }
     }
+    // Enter pressed in Word: one paragraph became two. The place is found again by its line and time.
+    let mut cuts: Vec<(u32, Word, bool, Option<String>)> = vec![];
+    for w in same.windows(2) {
+        let ((a, b), (c, d)) = (w[0], w[1]);
+        if c == a + 1 && d == b + 1 && old[a].p == old[c].p && new[b].p != new[d].p {
+            if let (Some((x, _)), Some((r, k))) = (at[a], at[c]) {
+                if rows[x].spk == rows[r].spk {
+                    let other = key(&new[b].who) != key(&new[d].who) && !new[d].who.is_empty();
+                    cuts.push((rows[r].id, rows[r].words[k].clone(), k > 0, other.then(|| new[d].who.clone())));
+                }
+            }
+        }
+    }
+
     let mut says: Vec<(usize, usize, usize, bool)> = vec![];
     for &(i, j) in &same {
         if let Some((r, _)) = at[i] {
@@ -123,7 +137,8 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
     let mut seen = None;
     for (r, i, j, moved) in says {
         if i == usize::MAX {
-            left += 1;
+            // A part that was cut off gets its name below.
+            left += (moved || !cuts.iter().any(|c| c.0 == rows[r].id && c.3.is_some())) as usize;
         } else if moved {
             let spk = if new[j].who.is_empty() || people.known(&old[i].who) != Some(rows[r].spk) { None } else { Some(people.get(&new[j].who)) };
             let fresh = seen != Some(new[j].p);
@@ -214,7 +229,7 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
                 let id = rows.iter().map(|r| r.id).max().unwrap_or(0) + 1;
                 let s = if x > 0 { rows[x - 1].words.last().map_or(rows[x - 1].e, |w| w.e) + 1 } else { (rows[0].s - p.len() as i64 * 2 - 1).max(0) };
                 let words: Vec<Word> = p.iter().enumerate().map(|(i, t)| Word { t: t.t.clone(), s: s + i as i64 * 2, e: s + i as i64 * 2 + 2, p: 1.0 }).collect();
-                rows.insert(x, Row { id, spk, s, e: s + p.len() as i64 * 2, text: join(&words), words, ..Default::default() });
+                rows.insert(x, Row { id, spk, s, e: s + p.len() as i64 * 2, br: x > 0 && rows[x - 1].spk == spk, text: join(&words), words, ..Default::default() });
             }
         }
         if a == b {
@@ -239,6 +254,37 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
                 }
             }
         }
+        n += 1;
+    }
+    for (id, word, inside, other) in cuts.into_iter().rev() {
+        let Some(r) = rows.iter().position(|r| r.id == id) else { continue };
+        let s = word.s;
+        let find = |same: bool| rows[r].words.iter().position(|w| w.s == s && (!same || w.t == word.t));
+        let Some(k) = (if inside { find(true).or_else(|| find(false)).filter(|k| *k > 0) } else { Some(0) }) else { continue };
+        if k == 0 {
+            if other.is_some() {
+                continue;
+            }
+            n += !rows[r].br as usize;
+            rows[r].br = true;
+            continue;
+        }
+        let mut b = Row { id: rows.iter().map(|r| r.id).max().unwrap_or(0) + 1, br: true, ..rows[r].clone() };
+        let a = &mut rows[r];
+        b.words = a.words.split_off(k);
+        b.s = s;
+        b.alts = a.alts.iter().filter(|x| x.at >= s).cloned().collect();
+        a.alts.retain(|x| x.at < s);
+        a.e = a.words[k - 1].e.max(a.s);
+        for x in [&mut *a, &mut b] {
+            x.text = join(&x.words);
+            settle(x);
+        }
+        if let Some(w) = other {
+            let spk = people.get(&w);
+            speaks(&mut b, spk);
+        }
+        rows.insert(r + 1, b);
         n += 1;
     }
     rows.retain(|r| !r.text.is_empty());
@@ -372,11 +418,27 @@ mod tests {
         now.insert(4, "ANSWER: Hold on.");
         assert_eq!(go(&now, &mut r).0, (1, 0));
         assert_eq!(texts(&r)[3..5], ["And later?", "Hold on."]);
-        // One paragraph made into two, for two people: too much for one line here.
+        // One paragraph made into two, for two people.
         let mut r = said();
         let mut now = with(&[(4, "ANSWER: We went home by bus")]);
         now.push("QUESTION: and had some tea.");
-        assert_eq!(go(&now, &mut r).0, (0, 1));
+        assert_eq!(go(&now, &mut r).0, (1, 0));
+        assert_eq!((texts(&r)[5], who(&r)), ("and had some tea.", vec![0, 1, 1, 0, 1, 0]));
+    }
+    #[test]
+    fn enter_pressed_in_word() {
+        let mut r = said();
+        let mut now = with(&[(2, "ANSWER: I was at the .. .. .. . .. . with"), (4, "ANSWER: We went home by")]);
+        now.insert(3, "my brother.  We left at ten.");
+        now.push("bus and had some tea.");
+        assert_eq!(go(&now, &mut r).0, (2, 0));
+        assert_eq!(texts(&r), ["Where were you on that day?", "I was at the [inaudible] with", "my brother.", "We left at ten.", "And then?", "We went home by", "bus and had some tea."]);
+        assert_eq!(r.iter().map(|r| r.br).collect::<Vec<_>>(), [false, false, true, false, false, false, true]);
+        // It is written that way again, and then there is nothing new.
+        let d = Doc { rows: r.clone(), speakers: two(), ms: 60_000, ..Default::default() };
+        let p: Vec<String> = crate::style::pieces(&d, &House::default()).into_iter().map(|p| format!("{}{}", if p.first { "* " } else { "" }, p.text)).collect();
+        assert_eq!(p[1..3], ["* I was at the .. .. .. . .. . with", "my brother.  We left at ten."]);
+        assert_eq!(p[4..], ["* We went home by", "bus and had some tea."]);
     }
     #[test]
     fn what_cannot_be_taken_is_counted() {

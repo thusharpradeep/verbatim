@@ -59,6 +59,9 @@ pub struct Row {
     /// The paragraph of the Word file this line came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub p: Option<usize>,
+    /// The user began a new paragraph here with Enter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub br: bool,
 }
 impl Row {
     pub fn flag(&mut self, f: &str) {

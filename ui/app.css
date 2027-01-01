@@ -305,6 +305,8 @@ dialog .nowcard{background:var(--hush);margin:16px 0}
 .text .brk{margin-right:0}
 .text .brk:after{content:"";display:block;height:.55em}
 .row.para{margin-top:13px}
+.text:empty{min-height:1.62em}
+.text:empty:before{content:"Type here";color:var(--soft);opacity:.6;pointer-events:none}
 .text sup{font-size:.66em;line-height:0;vertical-align:.5em}
 .dots{white-space:nowrap}
 ::highlight(find){background:color-mix(in srgb,var(--focus) 28%,transparent)}

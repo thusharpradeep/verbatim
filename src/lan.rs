@@ -634,7 +634,7 @@ impl App {
             }
             "save-word" => {
                 let d = doc(&b)?;
-                let out = self.ask_bytes(peer, "word-bytes", &b)?;
+                let out = match self.form_bytes(&d)? { Some(o) => o, None => self.ask_bytes(peer, "word-bytes", &b)? };
                 self.keep_word(&d, out, b["again"] == json!(true))
             }
             "export" => {
@@ -686,6 +686,7 @@ impl App {
             "now" => Ok(self.now()),
             // The Word file is on the laptop it was saved on.
             "word-back" => self.word_back(b),
+            "form" | "form-pick" | "form-place" | "form-off" => self.form(what, b),
             // Shortcuts belong to the laptop that is typed on.
             "short" => {
                 if b["list"].is_object() {
@@ -730,7 +731,7 @@ impl App {
                 }
                 let s = self.store.seat(id);
                 let file = Path::new(&s.file);
-                Ok(json!({"row": s.row, "ms": s.ms, "plain": s.plain, "times": s.times, "file": if file.is_file() { file.file_name().and_then(|n| n.to_str()).unwrap_or("") } else { "" }}))
+                Ok(json!({"row": s.row, "ms": s.ms, "plain": s.plain, "times": s.times, "form": s.form, "file": if file.is_file() { file.file_name().and_then(|n| n.to_str()).unwrap_or("") } else { "" }}))
             }
             "link" => Ok(self.lan_state(b["code"] == json!(true))),
             "link-share" => {

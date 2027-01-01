@@ -127,6 +127,8 @@ The first time, the app tells you if something is not checked yet. Those places 
 - Headings do not come back, and neither does a place you changed in both programs: there, Verbatim keeps its own and tells you. Before **Update Word file** writes over such a change, it asks.
 - The other way round, close the file in Word first. **Update Word file** cannot write to it while Word has it open.
 
+**Another Word template, also after everything is done:** open the transcript, click the three dots at the top right, then **Word template…** and **Choose template**. Verbatim shows how it will look. Click **Looks right**, then **Update Word file** or **Save as a new file**. Nothing is listened to again and your corrections stay. This works for every transcript, also one made from a recording alone. Each transcript keeps its own template; the one you choose under **Check a transcript** is for new checks.
+
 ## Write a new transcript
 
 1. Click **Write a new one** and choose the recording, or drop the file in the window.
@@ -190,7 +192,8 @@ The type that is already there writes `.. .. .. . .. .` for words that can't be 
 - **Move with the keys:** the arrow keys go through the whole transcript, from one paragraph into the next, as in Word. **Ctrl+Home** and **Ctrl+End** go to the beginning and the end.
 - **Who said a line:** click the name above the line and pick another person.
 - **Only some words belong to someone else:** select the words and click **Who said this?**, or right-click them.
-- **Split a line:** click between two words and press **Enter**. **Join** it to the line above with **Backspace** at the start of the line.
+- **New line:** press **Enter**, as in Word. In the middle of a line, the rest goes to a new line. At the end or the beginning you get an empty line to type in; it disappears again if you leave it empty. The new line belongs to the same person: click **Someone else** in the message below, or press **Alt+1 to 9** in the empty line. In the Word file it is a new paragraph too.
+- **Join two lines:** **Backspace** at the start of a line, or **Delete** at the end of one.
 - **One person shows up as two:** in **Speakers**, click the three dots next to the name, then **Same person as …**
 - **Undo and redo:** the arrows at the top, or **Ctrl+Z** and **Ctrl+Y**.
 - **Find and replace:** the magnifying glass, or **Ctrl+F**. The word is marked in the text. **Enter** or the right arrow goes to the next one, **Shift+Enter** or the left arrow to the one before.

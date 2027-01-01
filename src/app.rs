@@ -1089,21 +1089,77 @@ impl App {
         if s.template.is_empty() {
             return Ok(json!({"name": ""}));
         }
-        let f = crate::word::File::template(self.store.template()?)?;
-        let show = s.plan.as_ref().and_then(|p| {
+        self.shown(&s.template, self.store.template()?, s.plan.as_ref())
+    }
+    fn shown(&self, name: &str, b: Vec<u8>, plan: Option<&crate::word::Plan>) -> R<Value> {
+        let f = crate::word::File::template(b)?;
+        let show = plan.and_then(|p| {
             let row = |spk, text: &str| Row { spk, text: text.into(), ..Default::default() };
             let d = Doc { rows: vec![row(0, "Are you ready?"), row(1, "Yes, I am.")], speakers: ["QUESTION", "NAME"].map(|n| Speaker { name: n.into() }).to_vec(), ..Default::default() };
-            let b = f.fill(p, &d, &s.house("")).ok()?;
+            let b = f.fill(p, &d, &self.store.settings().house("")).ok()?;
             Some(crate::word::File::read(b).ok()?.lines().into_iter().map(|l| l.1).collect::<Vec<_>>())
         });
-        Ok(json!({"name": s.template, "lines": f.lines(), "plan": s.plan, "result": show}))
+        Ok(json!({"name": name, "lines": f.lines(), "plan": plan, "result": show}))
+    }
+
+    /// The template of one transcript: look, choose (`pick`), say where the text goes, or give it up.
+    /// It is kept on the laptop the Word file is saved on.
+    pub fn form(&self, what: &str, b: &Value) -> R<Value> {
+        let id = b["id"].as_str().unwrap_or("");
+        match what {
+            "form-pick" => {
+                let Some(p) = self.shell.pick(true) else { return Ok(json!({"cancelled": true})) };
+                let (bytes, f) = crate::word::File::open(&p)?;
+                self.store.set_form(id, &bytes)?;
+                let name = p.file_name().map_or("Template".into(), |n| n.to_string_lossy().into_owned());
+                self.store.set_seat(id, |s| (s.form, s.form_plan) = (name, f.plan()))?;
+            }
+            "form-place" => {
+                let f = crate::word::File::template(self.store.form(id)?)?;
+                let (x, y) = (b["first"].as_u64().unwrap_or(0) as usize, b["last"].as_u64().unwrap_or(0) as usize);
+                if x.max(y) >= f.paras.len() {
+                    return Err("That line is not in the template.".into());
+                }
+                self.store.set_seat(id, |s| s.form_plan = Some(f.place(x.min(y), x.max(y))))?;
+            }
+            "form-off" => self.store.set_seat(id, |s| (s.form, s.form_plan) = Default::default())?,
+            _ => {}
+        }
+        let s = self.store.seat(id);
+        if s.form.is_empty() {
+            return Ok(json!({"name": ""}));
+        }
+        self.shown(&s.form, self.store.form(id)?, s.form_plan.as_ref())
+    }
+    /// The Word file with the template this transcript has for itself. None: it has none.
+    pub fn form_bytes(&self, d: &Doc) -> R<Option<Vec<u8>>> {
+        let s = self.store.seat(&d.id);
+        if s.form.is_empty() {
+            return Ok(None);
+        }
+        let p = s.form_plan.ok_or("Verbatim does not know yet where the transcript goes in this template. Click the three dots, then “Word template…”.")?;
+        let out = crate::word::File::template(self.store.form(&d.id)?)?.fill(&p, d, &self.store.settings().house(&d.house))?;
+        crate::word::File::read(out.clone()).map_err(|e| format!("The Word file did not pass its own check, so it was not saved. {e}"))?;
+        Ok(Some(out))
     }
 
     pub fn word_bytes(&self, d: &Doc) -> R<Vec<u8>> {
+        if let Some(out) = self.form_bytes(d)? {
+            return Ok(out);
+        }
         d.word.as_ref().ok_or("This transcript does not come from a Word file.")?;
         let st = self.store.settings();
         let out = match &st.plan {
-            Some(p) if d.fresh && !st.template.is_empty() => crate::word::File::template(self.store.template()?)?.fill(p, d, &st.house(&d.house))?,
+            Some(p) if d.fresh && !st.template.is_empty() => {
+                let b = self.store.template()?;
+                let out = crate::word::File::template(b.clone())?.fill(p, d, &st.house(&d.house))?;
+                // From now on it is this transcript's own: another template chosen later for new checks
+                // does not change the layout of finished work.
+                if self.store.set_form(&d.id, &b).is_ok() {
+                    let _ = self.store.set_seat(&d.id, |s| (s.form, s.form_plan) = (st.template.clone(), Some(p.clone())));
+                }
+                out
+            }
             _ if d.fresh => {
                 self.export_bytes(d, "docx", false)?
             }

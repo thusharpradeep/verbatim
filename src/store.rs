@@ -70,6 +70,9 @@ pub struct Seat {
     pub plain: bool,
     /// When the user was there.
     pub when: u64,
+    /// The Word template of this transcript alone, and where the transcript goes in it.
+    pub form: String,
+    pub form_plan: Option<crate::word::Plan>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Meta {
@@ -327,6 +330,12 @@ impl Store {
     pub fn set_paper(&self, id: &str, p: &crate::back::Paper) -> Result<(), String> {
         self.write(&self.extra(id, "paper")?, p)
     }
+    pub fn form(&self, id: &str) -> Result<Vec<u8>, String> {
+        unlock(&std::fs::read(self.extra(id, "form")?).map_err(|_| "The template of this transcript is missing. Choose it again.".to_string())?)
+    }
+    pub fn set_form(&self, id: &str, b: &[u8]) -> Result<(), String> {
+        std::fs::write(self.extra(id, "form")?, lock(b)?).map_err(|e| e.to_string())
+    }
     /// Who speaks when, as Nemotron heard it. Kept so the deep check need not work it out again.
     pub fn turns(&self, id: &str) -> Option<Vec<crate::engine::Turn>> {
         self.read(&self.extra(id, "turns").ok()?).ok()
@@ -350,6 +359,7 @@ impl Store {
         let _ = std::fs::remove_file(self.extra(id, "turns")?);
         let _ = std::fs::remove_file(self.extra(id, "word")?);
         let _ = std::fs::remove_file(self.extra(id, "paper")?);
+        let _ = std::fs::remove_file(self.extra(id, "form")?);
         std::fs::remove_file(self.path(id)?).map_err(|e| e.to_string())?;
         let mut l = self.listed();
         l.retain(|m| m.id != id);

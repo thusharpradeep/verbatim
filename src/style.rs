@@ -518,22 +518,24 @@ pub fn pieces(d: &Doc, h: &House) -> Vec<Piece> {
     let mut i = 0;
     while i < rows.len() {
         let z = (i..rows.len()).take_while(|&k| rows[k].spk == rows[i].spk).last().unwrap() + 1;
-        let turn = &rows[i..z];
-        // When each word of the turn was said.
-        let times: Vec<i64> = turn.iter().flat_map(|r| {
-            let n = r.text.split_whitespace().count();
-            (0..n).map(move |k| if r.words.len() == n { r.words[k].s } else if k == 0 { r.s } else { -1 })
-        }).collect();
-        let text = turn.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
-        let words: Vec<&str> = text.split_whitespace().collect();
-        let mut at = 0;
-        for (k, p) in paragraphs(&text, h).into_iter().enumerate() {
-            let s = times[at..].iter().copied().find(|t| *t >= 0).unwrap_or(turn[0].s);
-            out.push(Piece { spk: turn[0].spk, s: if k == 0 { turn[0].s } else { s }, first: k == 0, text: p });
-            let mut n = 0;
-            while at < words.len() && n < MOST {
-                n += ends(words[at], words.get(at + 1).copied()) as usize;
-                at += 1;
+        // Enter begins a new paragraph, and the sentences are counted from there.
+        for (g, turn) in rows[i..z].chunk_by(|_, b| !b.br).enumerate() {
+            // When each word of the turn was said.
+            let times: Vec<i64> = turn.iter().flat_map(|r| {
+                let n = r.text.split_whitespace().count();
+                (0..n).map(move |k| if r.words.len() == n { r.words[k].s } else if k == 0 { r.s } else { -1 })
+            }).collect();
+            let text = turn.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let mut at = 0;
+            for (k, p) in paragraphs(&text, h).into_iter().enumerate() {
+                let s = times[at..].iter().copied().find(|t| *t >= 0).unwrap_or(turn[0].s);
+                out.push(Piece { spk: turn[0].spk, s: if k == 0 { turn[0].s } else { s }, first: g + k == 0, text: p });
+                let mut n = 0;
+                while at < words.len() && n < MOST {
+                    n += ends(words[at], words.get(at + 1).copied()) as usize;
+                    at += 1;
+                }
             }
         }
         i = z;
