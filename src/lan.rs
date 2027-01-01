@@ -694,8 +694,11 @@ impl App {
                 }
                 Ok(json!({"list": self.lan.local.lock().unwrap().short}))
             }
-            "short-word" => {
-                let word = crate::short::from_word()?;
+            "short-word" | "short-file" => {
+                let word = if what == "short-word" { crate::short::from_word()? } else {
+                    let Some(p) = self.shell.pick_list() else { return Ok(json!({"cancelled": true})) };
+                    crate::short::from_file(&p)?
+                };
                 let mut r = json!({});
                 self.local(|l| r = crate::short::add(&mut l.short, word))?;
                 Ok(r)

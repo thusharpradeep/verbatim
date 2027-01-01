@@ -842,6 +842,25 @@ fn raise(xml: &str) -> String {
     }
     out + &xml[from..]
 }
+/// The entries of a Word template that replace their name while typing, with their text. Word calls them
+/// formatted AutoCorrect entries.
+pub fn replacing(b: &[u8]) -> Result<Vec<(String, String)>, String> {
+    let bad = |_| "This is not a Word template Verbatim can read. Choose Normal.dotm or MSO1033.acl.".to_string();
+    let mut z = zip::ZipArchive::new(Cursor::new(b)).map_err(bad)?;
+    let mut xml = String::new();
+    match z.by_name("word/glossary/document.xml") {
+        Ok(f) => f.take(300 << 20).read_to_string(&mut xml).map_err(|_| "This Word file is damaged.".to_string())?,
+        Err(_) => return Ok(vec![]),
+    };
+    Ok(xml.split("<w:docPart>").skip(1).filter_map(|p| {
+        let (head, body) = p.split_once("<w:docPartBody")?;
+        let val = |tag: &str| head.split(tag).nth(1)?.split("w:val=\"").nth(1)?.split('"').next().map(decode);
+        let kind = ["\"autoExp\"", "\"speller\""].iter().any(|k| head.contains(k));
+        let text = scan(body).iter().map(|p| p.text.trim().to_string()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+        kind.then_some((val("<w:name ")?, text))
+    }).collect())
+}
+
 pub fn tokens(s: &str, from: usize) -> Vec<(usize, usize)> {
     let mut v = vec![];
     let mut a = None;
@@ -872,6 +891,14 @@ pub mod tests {
         for (n, x) in [("[Content_Types].xml", "<Types/>".to_string()), ("_rels/.rels", "<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>".into()), ("word/document.xml", format!("<?xml version=\"1.0\"?><w:document><w:body>{body}<w:sectPr/></w:body></w:document>")), ("word/styles.xml", "<w:styles a='>'/>".into())] {
             z.start_file(n, o).unwrap();
             z.write_all(x.as_bytes()).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+    pub fn zipped(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
+        for (n, t) in files {
+            z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, t.as_bytes()).unwrap();
         }
         z.finish().unwrap().into_inner()
     }

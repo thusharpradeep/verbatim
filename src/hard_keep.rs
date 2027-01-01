@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 struct Nothing;
 impl Shell for Nothing {
     fn pick(&self, _: bool) -> Option<PathBuf> { None }
+    fn pick_list(&self) -> Option<PathBuf> { None }
     fn save_as(&self, _: &str, _: &str) -> Option<PathBuf> { None }
     fn open_url(&self, _: &str) {}
     fn reveal(&self, _: &Path) {}

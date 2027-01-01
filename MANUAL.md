@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.4.0. Verbatim runs on Windows 10 and 11.
+For version 1.4.1. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 
@@ -218,6 +218,13 @@ These work as in Word: type `db` and press **Space**, and it becomes the longer 
 
 **To take over the ones from Word:** open **Settings**, click **Edit** beside **Shortcuts for typing**, then **Get them from Word**. Save and close Word first. This copies Word's AutoCorrect list for your usual language on the laptop you sit at. Nothing in Word changes. Do it again after you add new ones in Word.
 
+**If that does not work:** click **Choose a file…** in the same window. It opens in Word's own folder. Word keeps its shortcuts in two places:
+
+- **MSO1033.acl**, in the folder `Office`: nearly all of them. The number is the language, so it can be another one, such as MSO2057 or MSO4105.
+- **Normal.dotm**, in the folder `Templates`: only the ones saved with their own look, such as bold.
+
+You can choose both, one after the other. If the window does not open there, paste `%AppData%\Microsoft` into its address bar.
+
 - **To add one by hand:** fill in **You type** and **It becomes**, then click **Add**. The bin deletes one.
 - **With a capital letter:** `Db` at the start of a sentence works too. The longer text then begins with a capital letter.
 - **Dots for what cannot be heard** become the mark of your file type.
@@ -227,6 +234,8 @@ These work as in Word: type `db` and press **Space**, and it becomes the longer 
 ## Spaces and paragraph marks
 
 The **¶** button at the top right of a transcript works like the one in Word. It shows a dot for each space, two after a sentence, and **¶** where a paragraph ends. **Ctrl+Shift+8** does the same. The marks are only on the screen, never in the Word file. In a line you are typing in, they are drawn when you leave the line.
+
+**Size and colour:** right-click the **¶** button, or click the three dots and **¶ size and colour…**. It is also in **Settings**, beside **Paragraph mark ¶**.
 
 ## Foot pedal
 

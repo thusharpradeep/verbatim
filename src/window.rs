@@ -58,6 +58,14 @@ impl Shell for Win {
         }
         rfd::FileDialog::new().set_parent(&Owner(self.0)).set_title("Choose a recording").add_filter("Audio and video", EXT).add_filter("All files", &["*"]).pick_file()
     }
+    fn pick_list(&self) -> Option<PathBuf> {
+        let mut f = rfd::FileDialog::new().set_parent(&Owner(self.0)).set_title("Choose Word's list of shortcuts").add_filter("Word shortcuts (Normal.dotm, MSO1033.acl)", &["dotm", "dotx", "acl"]);
+        // Windows hides this folder, so the window begins there.
+        if let Some(d) = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Microsoft")) {
+            f = f.set_directory(["Office", "Templates"].iter().map(|n| d.join(n)).find(|d| std::fs::read_dir(d).is_ok_and(|l| l.flatten().any(|f| f.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("acl") || e.eq_ignore_ascii_case("dotm"))))).unwrap_or(d));
+        }
+        f.pick_file()
+    }
     fn save_as(&self, name: &str, ext: &str) -> Option<PathBuf> {
         let kind = match ext { "docx" => "Word document", "srt" => "Subtitles", _ => "Plain text" };
         rfd::FileDialog::new().set_parent(&Owner(self.0)).set_title("Save transcript").set_file_name(name).add_filter(kind, &[ext]).save_file()

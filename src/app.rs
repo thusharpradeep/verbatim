@@ -22,6 +22,8 @@ const COHERE: &[&str] = &["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", 
 
 pub trait Shell: Send + Sync {
     fn pick(&self, word: bool) -> Option<PathBuf>;
+    /// Word's list of shortcuts.
+    fn pick_list(&self) -> Option<PathBuf>;
     fn save_as(&self, name: &str, ext: &str) -> Option<PathBuf>;
     fn open_url(&self, url: &str);
     fn reveal(&self, p: &Path);

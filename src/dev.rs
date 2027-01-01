@@ -6,6 +6,9 @@ impl Shell for Dev {
     fn pick(&self, word: bool) -> Option<PathBuf> {
         std::env::var_os(if word { "VERBATIM_WORD" } else { "VERBATIM_PICK" }).map(PathBuf::from)
     }
+    fn pick_list(&self) -> Option<PathBuf> {
+        std::env::var_os("VERBATIM_LIST").map(PathBuf::from)
+    }
     fn save_as(&self, name: &str, _: &str) -> Option<PathBuf> {
         Some(PathBuf::from(std::env::var_os("VERBATIM_OUT")?).join(name))
     }
