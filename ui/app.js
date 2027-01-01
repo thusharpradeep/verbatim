@@ -231,7 +231,7 @@ function rowEl(r,i){const isNew=!i||D.rows[i-1].spk!=r.spk,at=focusRow==r.id,t=t
  els.set(r.id,e);return e}
 // Every place to check has a number that stays the same while you work.
 const asked=r=>(r.alts||[]).filter(a=>a.kind=='ask'||a.kind=='who'||a.kind=='stop')
-function number(){let n=0,f=0;for(const r of D.rows){for(const a of r.alts||[])if(a.kind=='fixed')a.no=++f;const q=asked(r);q.forEach(a=>{if(a.kind=='ask'&&!a.done&&!a.n)a.gone=true});q.forEach(a=>a.no=shown(r,a)?++n:0);r.no=(r.flags.some(f=>f!='ask')||r.flags.length&&!q.length)&&shown(r)?++n:0}number.all=n;number.fixed=f}
+function number(){let n=0,f=0;for(const r of D.rows){for(const a of r.alts||[])if(a.kind=='fixed')a.no=++f;const q=asked(r);q.forEach(a=>{if(a.kind=='ask'&&!a.word&&!a.done&&!a.n)a.gone=true});q.forEach(a=>a.no=shown(r,a)?++n:0);r.no=(r.flags.some(f=>f!='ask')||r.flags.length&&!q.length)&&shown(r)?++n:0}number.all=n;number.fixed=f}
 const noOf=r=>{const x=todo(r)[0];return x?x.a?x.a.no:r.no:r.no||asked(r).at(-1)?.no}
 function show(k){if(k==only)return;only=k;typed=view=live=null;late=[];focusRow=null;here=0;number();draw(true)}
 function why(r){const e=whyBar(r),n=typed?.r==r&&typed.a?.no||view?.r==r&&(view.a?view.a.no:r.no)||noOf(r),b=(i,t,to,dir)=>h('button.bare.icon.'+dir,{'aria-label':t,title:`${t} (Alt+${dir=='prev'?'Up':'Down'})`,disabled:!to,onclick:()=>look(dir=='prev'?-1:1)},ico(i))
@@ -515,6 +515,7 @@ const stopSay=x=>/ -$/.test(x)?'Write “ - ”':/\?$/.test(x)?'Use “?”':/,$
 function altBar(r,a){const was=altText(r,a),again=h('button',{onclick:()=>hear(r,a)},'Listen again'),yes=(t,say)=>h('button.yes',{title:say==null?'Ctrl+Enter':'',onclick:()=>settle(r,a,say)},t),no=(t,say=null)=>h('button',{title:say==null?'Ctrl+Enter':'',onclick:()=>settle(r,a,say)},t)
  if(a.kind=='stop'){const i=altAt(r,a),x=r.words[i+1]||(D.rows[D.rows.indexOf(r)+1]?.spk==r.spk?D.rows[D.rows.indexOf(r)+1].words[0]:null);return h('.why.k-stop',h('span',/\?$/.test(a.say)?`This sounds like a question: “…\u2060${was}”`:x?`Does the sentence really end here? “…\u2060${was} ${see(x.t)}…”`:`Cut off here? “…\u2060${was}”`),again,no('Keep it'),a.or?no(stopSay(a.or),a.or):null,yes(stopSay(a.say),a.say))}
  if(a.kind=='who')return h('.why.k-who',h('span',`The transcript gives this to ${nameOf(r.spk)}. It sounds like ${a.say}.`),again,no('Keep '+nameOf(r.spk)),yes('Change to '+a.say,a.say))
+ if(a.word)return h('.why.k-word',h('span',`Changed in both. Here: ${was?cutq(was,70):'nothing'}. In Word: ${a.say?cutq(a.say,70):'nothing'}.`),again,no(was?'Keep '+cutq(was,24):'Leave it out'),yes(a.say?'Use '+cutq(a.say,24):'Remove it',a.say))
  const or=a.or?no('Use '+cutq(a.or,24),a.or):null
  if(!a.n)return h('.why.k-miss',h('span',h('b','Possible missing words: '),cutq(a.say,90)),again,or,no('Leave it out'),yes('Add it',a.say))
  if(!a.say)return h('.why.k-word',h('span',`I don't hear ${cutq(was,90)} on the recording.`),again,or,no('Keep it'),yes('Remove it',''))
@@ -543,27 +544,29 @@ function wordButton(){const b=$('.keep');if(!b||!D)return;const again=kept&&h('b
  fill(b,again,again?h('button.line.icon',{'aria-label':'Other ways to save',title:'Other ways to save',onclick(){D.word||form?menu(this,[h('button',{onclick(){closeMenu();saveWord()}},'Save as a new Word file…'),formButton()]):exportMenu(this)}},ico('down')):D.word||form?h('button.main',{onclick:()=>saveWord()},'Save Word file'):h('button.main',{onclick(){exportMenu(this)}},'Export',ico('down')))}
 const keptNow=async()=>{const q=await api('seat',{id:D.id}).catch(()=>null);kept=q?.file?q:null;form=q?.form||'';wordButton()}
 // Changes made in Word. Word writes its file when it is saved there; then only what changed comes here.
-const back={on:false,left:0,
+const back={on:false,
  // Everything that was saved in Word is here. Called before the file is written over, so it does not wait for resting hands.
  async all(){const d=D;for(let i=0;i<40;i++){await back.look(true);if(D!=d||!kept)return false;const q=await api('word-back',{id:d.id}).catch(()=>null);if(q&&!q.new&&!back.on)return true;await new Promise(r=>setTimeout(r,100))}return false},
  async look(now){if(!D||!kept||back.on||!now&&(saveOver.on||$('.text:focus')?.dirty&&performance.now()-hands<1500))return;back.on=true;const d=D
- try{const q=await api('word-back',{id:d.id});back.left=q.left||0;if(!q.new||D!=d)return;const at=JSON.stringify(d.rows),r=await api('word-back',{id:d.id,doc:d});if(!r.new||D!=d||JSON.stringify(d.rows)!=at)return
-  const t=document.activeElement?.closest('.text'),i=t&&D.rows.find(x=>els.get(x.id)?.contains(t))?.id,k=t?caret(t):0;t?.blur();if(r.n){change(()=>{D.rows=r.rows;D.speakers=r.speakers});const e=i!=null&&els.get(i);if(e)setCaret($('.text',e),k)}else t?.focus();await api('word-back',{id:d.id,took:r.stamp,left:r.left});back.left+=r.left
-  const more=r.left?`${count(r.left,'change')} in Word ${r.left==1?'was':'were'} not taken over, because you changed the same place here or it is not part of what is said`:'';if(r.n)toast(`${count(r.n,'change')} from Word${more?'. '+more:''}`,'Undo',()=>step(undo,redo));else if(more)toast(more)
+ try{const q=await api('word-back',{id:d.id});if(!q.new||D!=d)return;const at=JSON.stringify(d.rows),r=await api('word-back',{id:d.id,doc:d});if(!r.new||D!=d||JSON.stringify(d.rows)!=at)return
+  const t=document.activeElement?.closest('.text'),i=t&&D.rows.find(x=>els.get(x.id)?.contains(t))?.id,k=t?caret(t):0;t?.blur();if(r.n){change(()=>{D.rows=r.rows;D.speakers=r.speakers;number()});const e=i!=null&&els.get(i);if(e)setCaret($('.text',e),k)}else t?.focus();await api('word-back',{id:d.id,took:r.stamp,left:r.left})
+  const asks=D.rows.flatMap(r=>(r.alts||[]).filter(a=>a.word&&!a.done)).length;if(r.n)toast(`${count(r.n,'change')} from Word${asks?`. ${count(asks,'place')} changed in both: see the corrections`:''}`,'Undo',()=>step(undo,redo))
  }catch{}finally{back.on=false}}}
 setInterval(()=>back.look(),1000)
 const writeOver=()=>D.word||form?api('save-word',{doc:D,again:true}):api('export',{doc:D,kind:'docx',times:kept.times,again:true})
 /* The file is open in Word. Ctrl+S asks Word to save it, close it for a moment and show it again with the new text.
    If Word does not do that, the file is written when it is closed there, also from the first page or after a new start. */
-const held={n:1,on:false,async look(){if(!held.n||held.on||saveOver.on)return;held.on=true;try{const q=await api('word-due');held.n=q.waiting;for(const x of q.done){toast(`“${x.name}” is updated`,'Show file',()=>api('reveal'));if(D?.id==x.id)await keptNow()}
-  if(D&&kept&&q.changed.includes(D.id)&&await back.all()&&!back.left&&!$('dialog')){await save.now();const r=await writeOver();if(r.saved){toast(`“${r.saved}” is updated`);await keptNow()}}}catch{}finally{held.on=false}}}
+const held={n:1,on:false,async look(){if(!held.n||held.on||saveOver.on)return;held.on=true;try{const q=await api('word-due');held.n=q.waiting;for(const x of q.done){toast(`“${x.name}” is updated.${copied(x)}`,'Show file',()=>api('reveal'));if(D?.id==x.id)await keptNow()}
+  if(D&&kept&&q.changed.includes(D.id)&&await back.all()){await save.now();const r=await writeOver();if(r.saved){toast(`“${r.saved}” is updated`);await keptNow()}}}catch{}finally{held.on=false}}}
 setInterval(()=>held.look(),2000)
 // True: written. The changes typed in Word are saved there first and taken over here.
-async function throughWord(d){let shut=false;try{shut=(await api('word-shut',{id:d.id})).shut;if(D!=d||!await back.all()||back.left)return
-  await save.now();const r=await writeOver();return r.saved}catch{}finally{if(shut)await api('word-again').catch(()=>{})}}
-async function saveOver(){if(saveOver.on||!D||!kept)return;saveOver.on=true;const d=D;try{await back.all();if(D!=d)return;if(back.left&&!await confirmBox('Replace the changes made in Word?',`${count(back.left,'change')} made in Word ${back.left==1?'is':'are'} not in Verbatim, because you changed the same place here or it is not part of what is said, such as a heading. Saving writes the file again without ${back.left==1?'it':'them'}.`,'Replace'))return
- await save.now();mark('Saving the Word file…');const r=await writeOver();let name=r.saved;if(r.open){held.n=1;name=await throughWord(d);if(D!=d)return}mark('Saved')
- if(name){back.left=0;toast(`Saved, also in ${name}`,'Show file',()=>api('reveal'))}else if(r.open)toast(`Saved. “${r.name}” is open in Word and is updated when you close it there.`);await keptNow()}catch(e){if(D==d){mark('Saved');fail(e,'The Word file was not updated')}}finally{saveOver.on=false}}
+async function throughWord(d){let shut=false;try{shut=(await api('word-shut',{id:d.id})).shut;if(D!=d||!await back.all())return
+  await save.now();const r=await writeOver();return r.saved&&r}catch{}finally{if(shut)await api('word-again').catch(()=>{})}}
+// Something from Word found no place here: then the file as it was is kept beside the new one.
+const copied=r=>r.copy?` Some changes from Word found no place here, so the file as it was is kept as “${r.copy}”.`:''
+async function saveOver(){if(saveOver.on||!D||!kept)return;saveOver.on=true;const d=D;try{await back.all();if(D!=d)return;
+ await save.now();mark('Saving the Word file…');let r=await writeOver();const open=r.open&&r.name;if(open){held.n=1;r=await throughWord(d)||{};if(D!=d)return}mark('Saved')
+ if(r.saved)toast(`Saved, also in ${r.saved}.${copied(r)}`,'Show file',()=>api('reveal'));else if(open)toast(`Saved. “${open}” is open in Word and is updated when you close it there.`);await keptNow()}catch(e){if(D==d){mark('Saved');fail(e,'The Word file was not updated')}}finally{saveOver.on=false}}
 // Ctrl+S never asks anything.
 async function saveAll(){const t=document.activeElement;if(kept)return saveOver();await save.now();if(!save.q.size)toast('Saved in Verbatim');t?.focus?.()}
 async function saveWord(){if(D.fresh&&nameless()&&!await confirmBox('Some speakers have no name yet','They would be written as “Speaker 1” and so on.','Save anyway'))return whoIs();const n=D.rows.reduce((a,r)=>a+openOnes(r).length,0)

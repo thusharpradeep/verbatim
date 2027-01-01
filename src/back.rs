@@ -25,6 +25,9 @@ pub struct Paper {
     /// Changes in Word that could not be taken over since the file was last written here.
     #[serde(default)]
     pub left: usize,
+    /// What stood around the transcript when the file was last made here.
+    #[serde(default)]
+    pub around: Option<crate::word::Around>,
 }
 
 pub fn stamp(p: &Path) -> Option<String> {
@@ -42,6 +45,24 @@ pub fn read(b: Vec<u8>, houses: &[House]) -> Result<Vec<Tok>, String> {
         let who = x.speaker.clone().unwrap_or_default();
         crate::style::fold(w, houses).into_iter().map(move |w| Tok { t: w.t, p, who: who.clone() })
     }).collect())
+}
+
+/// The paragraphs the transcript stands in, first and last: those whose words are mostly its words.
+pub fn span(toks: &[Tok], words: &[String]) -> Option<(usize, usize)> {
+    let text: Vec<String> = toks.iter().map(|t| t.t.clone()).collect();
+    let mut hit: HashMap<usize, (usize, usize)> = HashMap::new();
+    toks.iter().for_each(|t| hit.entry(t.p).or_default().1 += 1);
+    for o in line_up(&text, words) {
+        if let Op::Same(i, _) = o {
+            hit.entry(toks[i].p).or_default().0 += 1;
+        }
+    }
+    let in_it = || hit.iter().filter(|(_, n)| n.0 * 2 >= n.1).map(|(p, _)| *p);
+    Some((in_it().min()?, in_it().max()?))
+}
+/// All words of the transcript that are printed.
+pub fn words(rows: &[Row]) -> Vec<String> {
+    rows.iter().filter(|r| r.counts()).flat_map(|r| r.words.iter().map(|w| w.t.clone())).collect()
 }
 
 fn key(n: &str) -> String {
@@ -66,8 +87,9 @@ impl People<'_> {
 }
 
 /// Puts what changed between `old` and `new` into the transcript: words, new and removed paragraphs, and
-/// who speaks. Gives how many places were changed, and how many were not because they were changed
-/// here as well or are not part of what is spoken.
+/// who speaks. Where the same words were changed here as well, it becomes a question in that line. What
+/// stands around the transcript, such as a heading, is no business of this. Gives how many places were
+/// changed or asked, and how many found no place.
 pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<Speaker>) -> (usize, usize) {
     let (mut n, mut left) = (0, 0);
     let here: Vec<(usize, usize)> = rows.iter().enumerate().filter(|(_, r)| r.counts()).flat_map(|(i, r)| (0..r.words.len()).map(move |k| (i, k))).collect();
@@ -89,6 +111,7 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
             *votes.entry(key(&o.who)).or_default().entry(rows[*r].spk).or_default() += 1;
         }
     }
+    let whose: Vec<String> = votes.keys().filter(|k| !k.is_empty()).cloned().collect();
     let of = votes.into_iter().filter(|(k, _)| !k.is_empty()).filter_map(|(k, v)| v.into_iter().max_by_key(|x| (x.1, -x.0)).map(|x| (k, x.0))).collect();
     let mut people = People { of, list: speakers };
     // Names changed in Word. A name changed everywhere is the same person with another name.
@@ -121,6 +144,8 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
         }
     }
 
+    let (lo, hi) = span(old, &words).unwrap_or((usize::MAX, 0));
+    let lo = lo.min(old.iter().find(|t| whose.contains(&key(&t.who))).map_or(usize::MAX, |t| t.p));
     let mut says: Vec<(usize, usize, usize, bool)> = vec![];
     for &(i, j) in &same {
         if let Some((r, _)) = at[i] {
@@ -140,6 +165,9 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
             // A part that was cut off gets its name below.
             left += (moved || !cuts.iter().any(|c| c.0 == rows[r].id && c.3.is_some())) as usize;
         } else if moved {
+            if people.known(&new[j].who) == Some(rows[r].spk) {
+                continue;
+            }
             let spk = if new[j].who.is_empty() || people.known(&old[i].who) != Some(rows[r].spk) { None } else { Some(people.get(&new[j].who)) };
             let fresh = seen != Some(new[j].p);
             seen = Some(new[j].p);
@@ -175,23 +203,23 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
         (h.1, h.3) = (i, j);
     }
     // From the back, so that places before a change keep their number.
-    for (a, b, c, d) in hunks.into_iter().rev() {
+    for (x, &(a, b, c, d)) in hunks.iter().enumerate().rev() {
+        // Around the transcript: that stays as it is in the file.
+        let outside = if a < b { old[a].p > hi || old[b - 1].p < lo } else {
+            let (prev, next) = (a.checked_sub(1).map(|i| old[i].p), old.get(b).map(|t| t.p));
+            let new_one = (c == 0 || new[c - 1].p != new[c].p) && (d == new.len() || new[d].p != new[d - 1].p);
+            prev.is_some_and(|p| p > hi) || next.is_some_and(|p| p < lo) || prev.is_none_or(|p| p < lo) && (next.is_none_or(|p| p > hi) || new_one && new[c].who.is_empty())
+        };
+        if outside {
+            continue;
+        }
+        let room = (x.checked_sub(1).map_or(0, |x| hunks[x].1), hunks.get(x + 1).map_or(old.len(), |h| h.0));
         let spots: Vec<Option<(usize, usize)>> = at[a..b].to_vec();
         let got: Vec<(usize, usize)> = spots.iter().flatten().copied().collect();
         if a < b && got.len() < b - a {
-            if b - a == d - c && new[c].p == new[d - 1].p {
-                // Word for word: what still is as it was is taken.
-                for (s, t) in spots.into_iter().zip(&new[c..d]).rev() {
-                    match s {
-                        Some((r, k)) => {
-                            edit(&mut rows[r], k, 1, vec![t.t.clone()]);
-                            n += 1;
-                        }
-                        None => left += 1,
-                    }
-                }
-            } else {
-                left += 1;
+            match clash(old, &new[c..d], &at, (a, b), room, rows) {
+                Some(asked) => n += asked as usize,
+                None => left += 1,
             }
             continue;
         }
@@ -289,6 +317,41 @@ pub fn merge(old: &[Tok], new: &[Tok], rows: &mut Vec<Row>, speakers: &mut Vec<S
     }
     rows.retain(|r| !r.text.is_empty());
     (n, left)
+}
+
+/// The same words were changed in Word and here. If both say the same now, there is nothing to do (false).
+/// Otherwise the line gets a question with what Word says (true). None: it cannot be said where that is.
+fn clash(old: &[Tok], put: &[Tok], at: &[Option<(usize, usize)>], (a, b): (usize, usize), room: (usize, usize), rows: &mut [Row]) -> Option<bool> {
+    if put.windows(2).any(|w| w[0].p != w[1].p) {
+        return None;
+    }
+    // The nearest words on both sides that stand here as well. Between them, all is compared.
+    let x = (room.0..a).rev().find(|&i| at[i].is_some());
+    let y = (b..room.1).find(|&i| at[i].is_some());
+    let (left, right) = (x.and_then(|i| at[i]), y.and_then(|i| at[i]));
+    let (r, from, to, x, y) = match (left, right) {
+        (Some(l), Some(m)) if l.0 == m.0 && l.1 < m.1 => (l.0, l.1 + 1, m.1, x? + 1, y?),
+        (Some(l), _) if old[x?].p == old[b - 1].p && y.is_none_or(|y| old[y].p != old[b - 1].p) => (l.0, l.1 + 1, rows[l.0].words.len(), x? + 1, (b..room.1).find(|&i| old[i].p != old[b - 1].p).unwrap_or(room.1)),
+        (_, Some(m)) if old[y?].p == old[a].p && x.is_none_or(|x| old[x].p != old[a].p) => (m.0, 0, m.1, (room.0..a).rev().find(|&i| old[i].p != old[a].p).map_or(room.0, |i| i + 1), y?),
+        _ => return None,
+    };
+    let say: Vec<String> = old[x..a].iter().chain(put).chain(&old[b..y]).map(|t| t.t.clone()).collect();
+    let row = &mut rows[r];
+    let here: Vec<String> = row.words[from..to].iter().map(|w| w.t.clone()).collect();
+    if here == say {
+        return Some(false);
+    }
+    if here.len() > 40 || say.len() > 40 {
+        return None;
+    }
+    let w = if here.is_empty() { from.saturating_sub(1) } else { from };
+    let (s, e) = (row.words.get(w)?.s, row.words[to.max(w + 1) - 1].e);
+    let say = join(&say.into_iter().map(|t| Word { t, s: 0, e: 0, p: 1.0 }).collect::<Vec<_>>());
+    row.alts.retain(|q| q.done || !q.word || q.at != s);
+    row.alts.push(crate::assign::Alt { at: s, n: here.len(), before: here.is_empty() && from == 0, say, kind: "ask".into(), s, e, word: true, ..Default::default() });
+    row.flag("ask");
+    row.done = false;
+    Some(true)
 }
 
 fn speaks(r: &mut Row, spk: i32) {
@@ -442,15 +505,40 @@ mod tests {
     }
     #[test]
     fn what_cannot_be_taken_is_counted() {
-        // The heading is not part of what is spoken.
+        // The heading is not part of what is spoken, and neither is a new line in it.
         let mut r = said();
-        assert_eq!(go(&with(&[(0, "Interview of the witness")]), &mut r).0, (0, 1));
+        let mut now = with(&[(0, "Interview of the only witness")]);
+        now.insert(1, "File 12, made up");
+        assert_eq!(go(&now, &mut r).0, (0, 0));
         assert_eq!(texts(&r), texts(&said()));
-        // The same word changed in both places: the one here stays.
-        r[4].words[4].t = "car".into();
-        r[4].text = join(&r[4].words);
-        assert_eq!(go(&with(&[(4, "ANSWER: We went home by train and had some tea.")]), &mut r).0, (0, 1));
+        // The same word changed in both places: the one here stays, and it is asked.
+        let car = |r: &mut Vec<Row>| {
+            r[4].words[4].t = "car".into();
+            r[4].text = join(&r[4].words);
+        };
+        car(&mut r);
+        assert_eq!(go(&with(&[(4, "ANSWER: We went home by train and had some tea.")]), &mut r).0, (1, 0));
         assert_eq!(r[4].text, "We went home by car and had some tea.");
+        let q = &r[4].alts[0];
+        assert_eq!((q.at, q.n, q.say.as_str(), q.word, r[4].open()), (r[4].words[4].s, 1, "train", true, 1));
+        // More words, next to another change here.
+        let mut r = said();
+        car(&mut r);
+        assert_eq!(go(&with(&[(4, "ANSWER: We went home by the fast train and had some tea.")]), &mut r).0, (1, 0));
+        assert_eq!((r[4].alts[0].say.as_str(), r[4].alts[0].n), ("the fast train", 1));
+        // Changed to the same in both: nothing to ask. Also at the beginning and the end of a line.
+        let mut r = said();
+        car(&mut r);
+        assert_eq!(go(&with(&[(4, "ANSWER: We went home by car and had some tea.")]), &mut r).0, (0, 0));
+        assert!(r[4].alts.is_empty());
+        for (k, t, now) in [(0, "And", "QUESTION: So then?"), (1, "then, sir?", "QUESTION: And later?")] {
+            let mut r = said();
+            r[3].words[k].t = if k == 0 { "Well".into() } else { t.into() };
+            r[3].text = join(&r[3].words);
+            assert_eq!(go(&with(&[(3, now)]), &mut r).0, (1, 0), "{now}");
+            assert_eq!((r[3].alts[0].n, r[3].alts[0].say.as_str()), (1, if k == 0 { "So" } else { "later?" }));
+        }
+        let mut r = said();
         // The same for who speaks.
         r[3].spk = 1;
         let mut s = two();

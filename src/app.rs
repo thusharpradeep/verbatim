@@ -1127,6 +1127,14 @@ impl App {
             _ => {}
         }
         let s = self.store.seat(id);
+        if what != "form" {
+            // Another layout: what stands around the transcript in the old one does not go into it.
+            if let (Some(mut w), Ok(b)) = (self.store.paper(id), std::fs::read(&s.file)) {
+                let words: Vec<String> = self.store.get(id).map(|d| crate::back::words(&d.rows)).unwrap_or_else(|_| w.toks.iter().filter(|t| !t.who.is_empty()).map(|t| t.t.clone()).collect());
+                w.around = crate::word::around(&b, &words, &self.store.settings().houses);
+                let _ = self.store.set_paper(id, &w);
+            }
+        }
         if s.form.is_empty() {
             return Ok(json!({"name": ""}));
         }
@@ -1178,35 +1186,54 @@ impl App {
             return None;
         }
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if self.replace(&d.id, &p, out) {
+        // What was written around the transcript in Word stays.
+        let (words, houses) = (crate::back::words(&d.rows), self.store.settings().houses);
+        let fresh = crate::word::around(out, &words, &houses);
+        let mut was = self.store.paper(&d.id);
+        let base = was.as_ref().and_then(|w| w.around.clone()).or_else(|| if s.plain && s.form.is_empty() { None } else { fresh.clone() });
+        let mut joined = None;
+        if let (Some(base), Ok(now)) = (base, std::fs::read(&p)) {
+            match crate::word::graft(&base, &now, out, &words, &houses) {
+                Ok(b) => joined = b,
+                Err(()) => if let Some(w) = &mut was {
+                    w.left += 1;
+                    let _ = self.store.set_paper(&d.id, w);
+                },
+            }
+        }
+        let out = joined.as_deref().unwrap_or(out);
+        if let Some(copy) = self.replace(&d.id, &p, out, fresh.clone()) {
             self.no_wait(&d.id);
             *self.exported.lock().unwrap() = Some(p);
-            return Some(Ok(json!({"saved": name, "over": true})));
+            return Some(Ok(json!({"saved": name, "over": true, "copy": copy})));
         }
         // A full disk or a folder that is gone is another trouble than a file that is open in Word.
         let try_it = p.with_extension("docx.saving");
         let room = std::fs::write(&try_it, out);
         let _ = std::fs::remove_file(&try_it);
         Some(room.map_err(|e| format!("“{name}” could not be changed. Your work is safe in Verbatim. {e}")).and_then(|_| {
-            self.wait_for(&d.id, out)?;
+            self.wait_for(&d.id, out, fresh)?;
             Ok(json!({"open": true, "name": name}))
         }))
     }
-    /// Written next to it first, so a full disk never leaves half a file.
-    pub fn replace(&self, id: &str, p: &Path, out: &[u8]) -> bool {
+    /// Written next to it first, so a full disk never leaves half a file. None: it could not be written.
+    /// If something from Word found no place here, the file as it was is kept too, and its name is given.
+    pub fn replace(&self, id: &str, p: &Path, out: &[u8], around: Option<crate::word::Around>) -> Option<String> {
         let tmp = p.with_extension("docx.saving");
+        let was = self.store.paper(id).is_some_and(|w| w.left > 0).then(|| std::fs::read(p).ok()).flatten();
         let ok = crate::held::free(p) && std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, p)).is_ok();
-        if ok {
-            self.paper(id, p, out);
-        } else {
+        if !ok {
             let _ = std::fs::remove_file(&tmp);
+            return None;
         }
-        ok
+        self.paper(id, p, out, around);
+        let name = format!("{} (as it was in Word).docx", p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        Some(was.filter(|b| std::fs::write(p.with_file_name(&name), b).is_ok()).map_or(String::new(), |_| name))
     }
     /// Remember the file as it is now, to know later what was changed in it.
-    fn paper(&self, id: &str, p: &Path, b: &[u8]) {
+    fn paper(&self, id: &str, p: &Path, b: &[u8], around: Option<crate::word::Around>) {
         if let (Some(stamp), Ok(t)) = (crate::back::stamp(p), crate::back::read(b.to_vec(), &self.store.settings().houses)) {
-            let _ = self.store.set_paper(id, &crate::back::Paper { stamp, toks: t, left: 0 });
+            let _ = self.store.set_paper(id, &crate::back::Paper { stamp, toks: t, left: 0, around });
         }
     }
     /// Changes made in Word. Without `doc` it only says whether the file is another one than before.
@@ -1230,7 +1257,7 @@ impl App {
         if let Some(took) = b["took"].as_str() {
             if took == stamp {
                 let left = was.left + b["left"].as_u64().unwrap_or(0) as usize;
-                self.store.set_paper(id, &crate::back::Paper { stamp, toks: now, left })?;
+                self.store.set_paper(id, &crate::back::Paper { stamp, toks: now, left, around: was.around })?;
             }
             return Ok(json!({}));
         }
@@ -1240,7 +1267,7 @@ impl App {
     }
     fn saved_as(&self, d: &Doc, p: &Path, plain: bool, times: bool) {
         if let Ok(b) = std::fs::read(p) {
-            self.paper(&d.id, p, &b);
+            self.paper(&d.id, p, &b, crate::word::around(&b, &crate::back::words(&d.rows), &self.store.settings().houses));
         }
         self.no_wait(&d.id);
         let _ = self.store.set_seat(&d.id, |s| (s.file, s.plain, s.times) = (p.to_string_lossy().into(), plain, times));

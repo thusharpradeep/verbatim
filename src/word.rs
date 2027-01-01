@@ -475,6 +475,7 @@ impl File {
         if first < xml.len() {
             let t = raise(&xml[first..]);
             xml.replace_range(first.., &t);
+            xml = even(xml, first);
         }
         self.pack(&xml)
     }
@@ -686,7 +687,7 @@ impl File {
         }
         // Empty lines between the samples are the template's spacing.
         let a = plan.ask.unwrap_or(plan.first);
-        let gap: String = (a + 1..=plan.last).take_while(|&i| self.paras[i].text.trim().is_empty() && self.paras[i].tr.is_none()).map(|i| once(self.xml[self.paras[i].span.0..self.paras[i].span.1].to_string())).collect();
+        let gap: String = (a + 1..=plan.last).take_while(|&i| self.paras[i].text.trim().is_empty() && self.paras[i].tr.is_none()).map(|i| plain(once(self.xml[self.paras[i].span.0..self.paras[i].span.1].to_string()))).collect();
         let body: Vec<String> = turns.iter().flat_map(|(s, t)| {
             let who = name(*s);
             let like = if asks(who) { plan.ask.or(plan.tell) } else { plan.tell.or(plan.ask) }.unwrap_or(plan.first);
@@ -709,6 +710,75 @@ impl File {
         xml.replace_range(from..to, &(raise(&body.join(&gap)) + &sect));
         self.pack(&xml)
     }
+}
+/// The look of the lines from `first` on: where some names are bold, all are, and the empty lines between
+/// them are not.
+fn even(mut xml: String, first: usize) -> String {
+    let mut ps = scan(&xml);
+    read_layout(&mut ps);
+    let named: Vec<usize> = (0..ps.len()).filter(|&i| ps[i].span.0 >= first && ps[i].spoken && ps[i].label.is_some_and(|l| l.0 == i)).collect();
+    let (Some(&a), Some(&z)) = (named.first(), (0..ps.len()).filter(|&i| ps[i].spoken).collect::<Vec<_>>().last()) else { return xml };
+    let run = |x: &str, at: usize| x[..at].rfind("<w:r>").max(x[..at].rfind("<w:r "));
+    let look = |x: &str, at: usize| run(x, at).map_or(String::new(), |i| x[i..at].to_string());
+    let bold = |l: &str| ["<w:b/>", "<w:b w:val=\"1\"/>", "<w:b w:val=\"true\"/>", "<w:b w:val=\"on\"/>"].iter().any(|b| l.contains(b));
+    // The pieces of text a name is written in.
+    let pieces = |p: &Para| -> Vec<(Node, usize)> { let l = p.label.unwrap(); p.nodes.iter().filter(|n| !n.text.is_empty() && n.at < l.2 && n.at + n.text.len() > l.1).map(|n| (n.clone(), (p.from.min(n.at + n.text.len())) - n.at)).collect() };
+    let some = named.iter().any(|&i| pieces(&ps[i]).iter().any(|n| bold(&look(&xml, n.0.tag.0))));
+    for i in (a..=z).rev() {
+        let p = &ps[i];
+        if p.text.trim().is_empty() && !p.table && p.nodes.is_empty() {
+            let t = plain(xml[p.span.0..p.span.1].to_string());
+            xml.replace_range(p.span.0..p.span.1, &t);
+        } else if some && named.contains(&i) {
+            for (n, to) in pieces(p).into_iter().rev() {
+                let Some(from) = run(&xml, n.tag.0) else { continue };
+                let (l, Some(end)) = (xml[from..n.tag.0].to_string(), xml[n.body.1..].find("</w:r>").map(|k| n.body.1 + k + 6)) else { continue };
+                if bold(&l) || to == 0 {
+                    continue;
+                }
+                let strong = heavy(&l);
+                // The name and the words can be written in one piece.
+                let (name, rest) = n.text.split_at(to);
+                let cut = name.trim_end().len();
+                if rest.trim().is_empty() {
+                    xml.replace_range(from..n.tag.0, &strong);
+                } else if xml[from..end].matches("<w:t").count() == 1 && l.matches("<w:tab/>").count() == 0 {
+                    let t = |s: &str| format!("<w:t xml:space=\"preserve\">{}</w:t></w:r>", encode(s));
+                    xml.replace_range(from..end, &format!("{strong}{}{l}{}", t(&name[..cut]), t(&n.text[cut..])));
+                }
+            }
+        }
+    }
+    xml
+}
+/// The beginning of a piece of text, bold.
+fn heavy(l: &str) -> String {
+    const B: &str = "<w:b/><w:bCs/>";
+    let mut l = l.to_string();
+    for t in ["<w:b w:val=\"0\"/>", "<w:bCs w:val=\"0\"/>", "<w:b w:val=\"false\"/>", "<w:bCs w:val=\"false\"/>", "<w:bCs/>"] {
+        l = l.replace(t, "");
+    }
+    let Some(i) = l.find("<w:rPr>").map(|i| i + 7) else {
+        let z = l.find('>').map_or(l.len(), |z| z + 1);
+        l.insert_str(z, &format!("<w:rPr>{B}</w:rPr>"));
+        return l;
+    };
+    // Word wants them after the style and the font.
+    let mut at = i;
+    for t in ["<w:rStyle", "<w:rFonts"] {
+        if l[at..].starts_with(t) {
+            at += l[at..].find('>').map_or(0, |z| z + 1);
+        }
+    }
+    l.insert_str(at, B);
+    l
+}
+/// An empty line that is not bold. Only names are, and on an empty line it shows as a fat paragraph mark.
+fn plain(mut x: String) -> String {
+    for t in ["<w:b/>", "<w:bCs/>", "<w:b w:val=\"1\"/>", "<w:bCs w:val=\"1\"/>", "<w:b w:val=\"true\"/>", "<w:bCs w:val=\"true\"/>", "<w:b w:val=\"on\"/>", "<w:bCs w:val=\"on\"/>"] {
+        x = x.replace(t, if t.contains("bCs") { "<w:bCs w:val=\"0\"/>" } else { "<w:b w:val=\"0\"/>" });
+    }
+    x
 }
 /// Remove marks that may exist only once in a document.
 fn once(mut x: String) -> String {
@@ -842,6 +912,141 @@ fn raise(xml: &str) -> String {
     }
     out + &xml[from..]
 }
+/// What a file says around the transcript: before it, after it, beside it in the same table, and at the
+/// top and bottom of the pages.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Around {
+    head: String,
+    tail: String,
+    beside: String,
+    pages: Vec<String>,
+}
+fn said_in(p: &[Para]) -> String {
+    p.iter().flat_map(|p| p.text.split_whitespace()).collect::<Vec<_>>().join(" ")
+}
+impl File {
+    /// The pieces the document is made of: paragraphs, tables. The last setting of the page is not one.
+    fn children(&self) -> Vec<(usize, usize)> {
+        let x = &self.xml;
+        let Some(mut i) = x.find("<w:body>").map(|i| i + 8) else { return vec![] };
+        let (mut out, mut deep, mut from) = (vec![], 0, 0);
+        while let Some(a) = x[i..].find('<').map(|k| i + k) {
+            if x[a..].starts_with("<!--") {
+                i = x[a..].find("-->").map_or(x.len(), |e| a + e + 3);
+                continue;
+            }
+            let mut q = None;
+            let Some(z) = x[a..].char_indices().find_map(|(k, c)| match (q, c) {
+                (Some(o), _) => { if o == c { q = None } None }
+                (None, '"' | '\'') => { q = Some(c); None }
+                (None, '>') => Some(a + k + 1),
+                _ => None,
+            }) else { break };
+            let (end, alone) = (x[a..].starts_with("</"), x[..z].ends_with("/>"));
+            if end {
+                if deep == 0 {
+                    break;
+                }
+                deep -= 1;
+            } else {
+                if deep == 0 {
+                    from = a;
+                }
+                deep += !alone as usize;
+            }
+            i = z;
+            if deep == 0 {
+                out.push((from, z));
+            }
+        }
+        if out.last().is_some_and(|c| x[c.0..].starts_with("<w:sectPr")) {
+            out.pop();
+        }
+        out
+    }
+    /// The pieces with the transcript: first and last, and its first and last paragraph.
+    fn middle(&self, c: &[(usize, usize)], toks: &[crate::back::Tok], words: &[String]) -> Option<(usize, usize, usize, usize)> {
+        let (p, q) = crate::back::span(toks, words)?;
+        // A name can stand in a paragraph of its own before the words.
+        let p = self.paras[p].label.map_or(p, |l| l.0.min(p));
+        let of = |p: usize| c.iter().position(|c| c.0 <= self.paras[p].span.0 && self.paras[p].span.1 <= c.1);
+        Some((of(p)?, of(q)?, p, q))
+    }
+    fn pages(&self) -> Vec<String> {
+        let Ok(mut z) = zip::ZipArchive::new(Cursor::new(&self.bytes[..])) else { return vec![] };
+        let names: Vec<String> = z.file_names().filter(|n| n.starts_with("word/header") || n.starts_with("word/footer")).map(String::from).collect();
+        // Numbers of pages are worked out by Word and change by themselves.
+        let mut v: Vec<String> = names.iter().filter_map(|n| {
+            let mut s = String::new();
+            z.by_name(n).ok()?.take(50 << 20).read_to_string(&mut s).ok()?;
+            Some(said_in(&scan(&s)).split(' ').filter(|t| t.parse::<u32>().is_err()).collect::<Vec<_>>().join(" "))
+        }).filter(|t| !t.is_empty()).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+    fn around(&self, c: &[(usize, usize)], m: (usize, usize, usize, usize)) -> Around {
+        let (a, b) = (c[m.0].0, c[m.1].1);
+        let part = |f: &dyn Fn(usize, &Para) -> bool| said_in(&self.paras.iter().enumerate().filter(|(i, p)| f(*i, p)).map(|(_, p)| p.clone()).collect::<Vec<_>>());
+        Around {
+            head: part(&|_, p| p.span.1 <= a),
+            tail: part(&|_, p| p.span.0 >= b),
+            beside: part(&|i, p| p.span.0 >= a && p.span.1 <= b && (i < m.2 || i > m.3)),
+            pages: self.pages(),
+        }
+    }
+}
+pub fn around(b: &[u8], words: &[String], houses: &[House]) -> Option<Around> {
+    let f = File::template(b.to_vec()).ok()?;
+    let c = f.children();
+    let m = f.middle(&c, &crate::back::read(b.to_vec(), houses).ok()?, words)?;
+    Some(f.around(&c, m))
+}
+/// The new file, with what was changed in Word around the transcript since it was last made (`was`).
+/// `now` is the file as it is. Ok(None): nothing was changed there. Err: it was, and it cannot be kept.
+pub fn graft(was: &Around, now: &[u8], new: &[u8], words: &[String], houses: &[House]) -> Result<Option<Vec<u8>>, ()> {
+    let open = |b: &[u8]| -> Option<_> {
+        let f = File::template(b.to_vec()).ok()?;
+        let c = f.children();
+        let m = f.middle(&c, &crate::back::read(b.to_vec(), houses).ok()?, words)?;
+        let a = f.around(&c, m);
+        Some((f, c, m, a))
+    };
+    let (w, wc, wm, wa) = open(now).ok_or(())?;
+    if wa == *was {
+        return Ok(None);
+    }
+    let (n, nc, nm, na) = open(new).ok_or(())?;
+    if wa.beside != was.beside {
+        return Err(());
+    }
+    let tied = |s: &str| [" r:id=\"", " r:embed=\"", " r:link=\"", "<w:sectPr"].iter().any(|t| s.contains(t));
+    let body = &n.xml[nc[nm.0].0..nc[nm.1].1];
+    if tied(body) {
+        return Err(());
+    }
+    // A side nobody touched in Word is the new one, for it can say how much is still to check.
+    let pick = |same: bool, differs: bool, old: &str, fresh: &str| if same && differs && !tied(old) && !tied(fresh) { fresh.to_string() } else { old.to_string() };
+    let (ws, we) = (wc[0].0, wc[wc.len() - 1].1);
+    let head = pick(wa.head == was.head, na.head != wa.head, &w.xml[ws..wc[wm.0].0], &n.xml[nc[0].0..nc[nm.0].0]);
+    let tail = pick(wa.tail == was.tail, na.tail != wa.tail, &w.xml[wc[wm.1].1..we], &n.xml[nc[nm.1].1..nc[nc.len() - 1].1]);
+    let mut top = w.xml[..ws].to_string();
+    let middle = head + body + &tail;
+    // Every prefix that is used must be known to the file.
+    let root = |x: &str| x.find("<w:document").and_then(|a| Some((a, a + x[a..].find('>')?)));
+    let (a, z) = root(&n.xml).ok_or(())?;
+    for d in n.xml[a..z].split_whitespace().filter(|d| d.starts_with("xmlns:")) {
+        let (name, _) = d.split_once('=').ok_or(())?;
+        let (x, y) = root(&top).ok_or(())?;
+        if !top[x..y].contains(&format!("{name}=")) && middle.contains(&format!("{}:", &name[6..])) {
+            top.insert_str(y, &format!(" {d}"));
+        }
+    }
+    let out = w.pack(&(top + &middle + &w.xml[we..])).map_err(|_| ())?;
+    let back = crate::back::read(out.clone(), houses).map_err(|_| ())?;
+    (crate::back::span(&back, words).is_some()).then_some(Some(out)).ok_or(())
+}
+
 /// The entries of a Word template that replace their name while typing, with their text. Word calls them
 /// formatted AutoCorrect entries.
 pub fn replacing(b: &[u8]) -> Result<Vec<(String, String)>, String> {
@@ -1043,8 +1248,69 @@ pub mod tests {
         assert_eq!(go("A: one", ""), "A: ");
         assert_eq!(go("A: ", "one"), "A: one");
     }
+    #[test]
+    fn names_are_bold_and_empty_lines_are_not() {
+        let empty = "<w:p><w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val=\"24\"/></w:rPr></w:pPr></w:p>";
+        // The second name is not bold, once in a piece of its own and once with the words.
+        let b = pack(&format!("{empty}{}{empty}{}{empty}{}{empty}{}{empty}{}", p("*QUESTION:|~|Are you ready?"), p("BAKER:|~|Yes."), p("*QUESTION:|~|And now?"), p("BAKER: No, sir."), p("End.")));
+        let f = File::read(b).unwrap();
+        let at: Vec<usize> = (0..f.paras.len()).filter(|&i| f.paras[i].label.is_some()).collect();
+        let mut d = said(&[(0, "Are you ready?"), (1, "Yes, I am."), (0, "And now?"), (1, "No, sir.")], &["QUESTION", "BAKER"]);
+        d.rows.iter_mut().zip(&at).for_each(|(r, i)| r.p = Some(*i));
+        let out = f.export(&d, &House::default()).unwrap();
+        let g = File::read(out).unwrap();
+        assert_eq!(g.paras.iter().filter(|p| !p.text.is_empty()).map(|p| p.text.as_str()).collect::<Vec<_>>(), ["QUESTION:\tAre you ready?", "BAKER:\tYes, I am.", "QUESTION:\tAnd now?", "BAKER: No, sir.", "End."]);
+        for q in g.paras.iter().filter(|p| p.label.is_some()) {
+            let first = &q.nodes[0];
+            let l = &g.xml[q.span.0..first.tag.0];
+            assert!(l.contains("<w:b/>") && first.text.trim_end().ends_with(':'), "{l} {}", first.text);
+            let last = q.nodes.last().unwrap();
+            assert!(!g.xml[g.xml[..last.tag.0].rfind("<w:r>").unwrap()..last.tag.0].contains("<w:b/>"));
+        }
+        let gaps: Vec<&str> = g.paras.iter().filter(|p| p.text.is_empty()).map(|p| &g.xml[p.span.0..p.span.1]).collect();
+        // The line above the transcript is not touched.
+        assert!(gaps[0].contains("<w:b/>") && gaps[1..].iter().all(|g| g.contains("<w:b w:val=\"0\"/>") && !g.contains("<w:b/>")), "{gaps:?}");
+    }
+    /// What Word wrote around the transcript stays when it is written again.
+    #[test]
+    fn headings_from_word_stay() {
+        let tpl = pack(&[p("*FILE: "), p("QUESTION:|~|Sample?"), p(""), p("ANSWER:|~|Sample."), p(""), p("*THE END")].concat());
+        let f = File::template(tpl).unwrap();
+        let plan = f.plan().unwrap();
+        let hs = [House::default()];
+        let mut d = said(&[(0, "Are you ready?"), (1, "Yes, I am ready now.")], &["QUESTION", "ANSWER"]);
+        for r in &mut d.rows {
+            r.words = r.text.split(' ').enumerate().map(|(i, t)| crate::engine::Word { t: t.into(), s: i as i64, e: i as i64 + 1, p: 1.0 }).collect();
+        }
+        let w = crate::back::words(&d.rows);
+        let one = f.fill(&plan, &d, &hs[0]).unwrap();
+        let was = around(&one, &w, &hs).unwrap();
+        assert_eq!(graft(&was, &one, &one, &w, &hs), Ok(None));
+        let edit = |b: &[u8], a: &str, c: &str| { let f = File::template(b.to_vec()).unwrap(); let x = f.xml.replace(a, c); assert_ne!(x, f.xml); f.pack(&x).unwrap() };
+        let now = edit(&one, "FILE: ", "FILE: 12 made up");
+        d.rows[1].text = "Yes, I am ready.".into();
+        d.rows[1].words.pop();
+        let w = crate::back::words(&d.rows);
+        let new = f.fill(&plan, &d, &hs[0]).unwrap();
+        let text = |b: &[u8]| File::template(b.to_vec()).unwrap().paras.iter().map(|p| p.text.clone()).filter(|t| !t.is_empty()).collect::<Vec<_>>();
+        let out = graft(&was, &now, &new, &w, &hs).unwrap().unwrap();
+        assert_eq!(text(&out), ["FILE: 12 made up", "QUESTION:\tAre you ready?", "ANSWER:\tYes, I am ready.", "THE END"]);
+        // Again and again, also with a change after the transcript.
+        let more = edit(&out, "THE END", "THE END, made up");
+        let was = around(&new, &w, &hs).unwrap();
+        assert_eq!(text(&graft(&was, &more, &new, &w, &hs).unwrap().unwrap()), ["FILE: 12 made up", "QUESTION:\tAre you ready?", "ANSWER:\tYes, I am ready.", "THE END, made up"]);
+    }
+    /// For a look at a template on this computer: VERBATIM_TPL=in.docx VERBATIM_TPL_OUT=out.docx.
+    #[test]
+    fn look_at_a_template() {
+        let (Ok(a), Ok(b)) = (std::env::var("VERBATIM_TPL"), std::env::var("VERBATIM_TPL_OUT")) else { return };
+        let f = File::template(std::fs::read(a).unwrap()).unwrap();
+        let d = said(&[(0, "Are you ready? I am. Good. Then we begin now."), (1, "Yes, sir."), (2, "Hey there."), (0, "And now?"), (1, "No.")], &["QUESTION", "BAKER", "Speaker 2"]);
+        let p = f.plan().unwrap();
+        println!("{p:?}");
+        std::fs::write(b, f.fill(&p, &d, &House::default()).unwrap()).unwrap();
+    }
 }
-
 #[cfg(test)]
 #[path = "hard_word.rs"]
 mod hard;

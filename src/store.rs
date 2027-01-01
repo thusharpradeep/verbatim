@@ -347,6 +347,13 @@ impl Store {
             }
         }
     }
+    /// What stands around the transcript in the file that waits.
+    pub fn next(&self, id: &str) -> Option<crate::word::Around> {
+        self.read(&self.extra(id, "next").ok()?).ok().flatten()
+    }
+    pub fn set_next(&self, id: &str, a: &Option<crate::word::Around>) -> Result<(), String> {
+        self.write(&self.extra(id, "next")?, a)
+    }
     /// The transcripts whose Word file still has to be written.
     pub fn waits(&self) -> Vec<String> {
         let m: HashMap<String, Seat> = self.read(&self.dir.join("places.vbt")).unwrap_or_default();
@@ -383,6 +390,7 @@ impl Store {
         let _ = std::fs::remove_file(self.extra(id, "paper")?);
         let _ = std::fs::remove_file(self.extra(id, "form")?);
         let _ = self.set_wait(id, None);
+        let _ = std::fs::remove_file(self.extra(id, "next")?);
         if self.seat(id).wait {
             let _ = self.set_seat(id, |s| s.wait = false);
         }

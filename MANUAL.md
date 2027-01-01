@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.4.1. Verbatim runs on Windows 10 and 11.
+For version 1.4.2. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 
@@ -124,7 +124,9 @@ The first time, the app tells you if something is not checked yet. Those places 
 
 - Only the file you last saved from Verbatim counts, as long as it stays in the same place with the same name.
 - Words, new paragraphs, removed paragraphs and the names of speakers come back. A name you change everywhere in Word is changed in Verbatim too; a name you change at one paragraph gives that paragraph to that person.
-- Headings do not come back, and neither does a place you changed in both programs: there, Verbatim keeps its own and tells you. Before **Update Word file** writes over such a change, it asks.
+- **Headings and everything else around the transcript**, such as a file number or a name at the top of the page, stay in the Word file as you wrote them there. Verbatim changes only the transcript in it.
+- **The same words changed in both programs:** Verbatim keeps its own and adds a correction to check: "Changed in both. Here: … In Word: …". Choose one. Saving never waits for that.
+- In the rare case that a change from Word finds no place in the transcript, the file as it was is kept beside the new one, with "(as it was in Word)" in its name, and Verbatim says so.
 
 **If the file is open in Word when you save in Verbatim:** just press **Ctrl+S**. Word saves the document, closes it for a moment and shows it again with the new text, at the same place. What you typed in Word is taken over first. Other documents stay as they are. If Word does not answer, for example because a message is open there, your work is still saved in Verbatim, and the Word file is updated by itself as soon as you close it in Word.
 

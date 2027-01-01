@@ -39,7 +39,8 @@ impl App {
         Some(self.store.seat(id).file).filter(|f| !f.is_empty()).map(PathBuf::from)
     }
     /// What could not be written now.
-    pub fn wait_for(&self, id: &str, b: &[u8]) -> Result<(), String> {
+    pub fn wait_for(&self, id: &str, b: &[u8], around: Option<crate::word::Around>) -> Result<(), String> {
+        self.store.set_next(id, &around)?;
         self.store.set_wait(id, Some(b))?;
         let now = self.seat_file(id).and_then(|p| crate::back::stamp(&p)).unwrap_or_default();
         self.store.set_seat(id, |s| (s.wait, s.wait_for) = (true, now))
@@ -73,10 +74,10 @@ impl App {
                 self.no_wait(&id);
                 continue;
             };
-            if self.replace(&id, &p, &b) {
+            if let Some(copy) = self.replace(&id, &p, &b, self.store.next(&id)) {
                 self.no_wait(&id);
                 waiting -= 1;
-                done.push(json!({"id": id, "name": p.file_name().map(|n| n.to_string_lossy().into_owned())}));
+                done.push(json!({"id": id, "name": p.file_name().map(|n| n.to_string_lossy().into_owned()), "copy": copy}));
             }
         }
         Ok(json!({"waiting": waiting, "done": done, "changed": changed}))

@@ -36,6 +36,9 @@ pub struct Alt {
     /// It was about words that were missing. The window sets this, so that it is still known later.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    /// Changed differently here and in Word: `say` is what stands in Word.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub word: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
