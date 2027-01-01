@@ -125,7 +125,8 @@ The first time, the app tells you if something is not checked yet. Those places 
 - Only the file you last saved from Verbatim counts, as long as it stays in the same place with the same name.
 - Words, new paragraphs, removed paragraphs and the names of speakers come back. A name you change everywhere in Word is changed in Verbatim too; a name you change at one paragraph gives that paragraph to that person.
 - Headings do not come back, and neither does a place you changed in both programs: there, Verbatim keeps its own and tells you. Before **Update Word file** writes over such a change, it asks.
-- The other way round, close the file in Word first. **Update Word file** cannot write to it while Word has it open.
+
+**If the file is open in Word when you save in Verbatim:** just press **Ctrl+S**. Word saves the document, closes it for a moment and shows it again with the new text, at the same place. What you typed in Word is taken over first. Other documents stay as they are. If Word does not answer, for example because a message is open there, your work is still saved in Verbatim, and the Word file is updated by itself as soon as you close it in Word.
 
 **Another Word template, also after everything is done:** open the transcript, click the three dots at the top right, then **Word template…** and **Choose template**. Verbatim shows how it will look. Click **Looks right**, then **Update Word file** or **Save as a new file**. Nothing is listened to again and your corrections stay. This works for every transcript, also one made from a recording alone. Each transcript keeps its own template; the one you choose under **Check a transcript** is for new checks.
 

@@ -686,6 +686,9 @@ impl App {
             "now" => Ok(self.now()),
             // The Word file is on the laptop it was saved on.
             "word-back" => self.word_back(b),
+            "word-due" => self.due(),
+            "word-shut" => self.let_go(b["id"].as_str().unwrap_or("")),
+            "word-again" => self.open_again(),
             "form" | "form-pick" | "form-place" | "form-off" => self.form(what, b),
             // Shortcuts belong to the laptop that is typed on.
             "short" => {
@@ -731,7 +734,7 @@ impl App {
                 }
                 let s = self.store.seat(id);
                 let file = Path::new(&s.file);
-                Ok(json!({"row": s.row, "ms": s.ms, "plain": s.plain, "times": s.times, "form": s.form, "file": if file.is_file() { file.file_name().and_then(|n| n.to_str()).unwrap_or("") } else { "" }}))
+                Ok(json!({"row": s.row, "ms": s.ms, "plain": s.plain, "times": s.times, "form": s.form, "wait": s.wait, "file": if file.is_file() { file.file_name().and_then(|n| n.to_str()).unwrap_or("") } else { "" }}))
             }
             "link" => Ok(self.lan_state(b["code"] == json!(true))),
             "link-share" => {

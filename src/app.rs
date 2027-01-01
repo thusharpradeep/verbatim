@@ -126,6 +126,7 @@ pub struct App {
     child: Mutex<Option<Arc<Mutex<Child>>>>,
     cancelled: AtomicBool,
     exported: Mutex<Option<PathBuf>>,
+    pub held: Mutex<Option<crate::held::Held>>,
     films: Mutex<HashMap<String, PathBuf>>,
     film_job: Mutex<Option<Arc<Mutex<Child>>>>,
     film_done: Mutex<f32>,
@@ -178,7 +179,7 @@ impl App {
         let _ = std::fs::create_dir_all(&temp);
         let sounds = data.join("sound");
         let _ = std::fs::create_dir_all(&sounds);
-        let a = Arc::new(App { sounds, plan: Default::default(), making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), update: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), keep: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
+        let a = Arc::new(App { sounds, plan: Default::default(), making: Default::default(), made: Default::default(), models: Arc::new(Models::new(home.join("models"))), fetch: Default::default(), update: Default::default(), store: Store::new(data), home, shell, temp, lan: Default::default(), keep: Default::default(), job: Default::default(), child: Default::default(), cancelled: AtomicBool::new(false), exported: Default::default(), held: Default::default(), films: Default::default(), film_job: Default::default(), film_done: Default::default(), behind: Default::default() });
         a.tidy_sound();
         a.tidy_received();
         a.lan_start();
@@ -1176,21 +1177,31 @@ impl App {
         if s.file.is_empty() || !p.is_file() {
             return None;
         }
-        // Written next to it first, so a full disk never leaves half a file.
-        let tmp = p.with_extension("docx.saving");
-        let r = std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, &p));
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        Some(match r {
-            Ok(_) => {
-                self.paper(&d.id, &p, out);
-                *self.exported.lock().unwrap() = Some(p);
-                Ok(json!({"saved": name, "over": true}))
-            }
-            Err(_) => {
-                let _ = std::fs::remove_file(&tmp);
-                Err(format!("“{name}” could not be changed. It is probably open in Word: close it there and save again. Your work is safe in Verbatim."))
-            }
-        })
+        if self.replace(&d.id, &p, out) {
+            self.no_wait(&d.id);
+            *self.exported.lock().unwrap() = Some(p);
+            return Some(Ok(json!({"saved": name, "over": true})));
+        }
+        // A full disk or a folder that is gone is another trouble than a file that is open in Word.
+        let try_it = p.with_extension("docx.saving");
+        let room = std::fs::write(&try_it, out);
+        let _ = std::fs::remove_file(&try_it);
+        Some(room.map_err(|e| format!("“{name}” could not be changed. Your work is safe in Verbatim. {e}")).and_then(|_| {
+            self.wait_for(&d.id, out)?;
+            Ok(json!({"open": true, "name": name}))
+        }))
+    }
+    /// Written next to it first, so a full disk never leaves half a file.
+    pub fn replace(&self, id: &str, p: &Path, out: &[u8]) -> bool {
+        let tmp = p.with_extension("docx.saving");
+        let ok = crate::held::free(p) && std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, p)).is_ok();
+        if ok {
+            self.paper(id, p, out);
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        ok
     }
     /// Remember the file as it is now, to know later what was changed in it.
     fn paper(&self, id: &str, p: &Path, b: &[u8]) {
@@ -1231,6 +1242,7 @@ impl App {
         if let Ok(b) = std::fs::read(p) {
             self.paper(&d.id, p, &b);
         }
+        self.no_wait(&d.id);
         let _ = self.store.set_seat(&d.id, |s| (s.file, s.plain, s.times) = (p.to_string_lossy().into(), plain, times));
     }
     pub fn keep_word(&self, d: &Doc, out: Vec<u8>, again: bool) -> R<Value> {

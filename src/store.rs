@@ -73,6 +73,10 @@ pub struct Seat {
     /// The Word template of this transcript alone, and where the transcript goes in it.
     pub form: String,
     pub form_plan: Option<crate::word::Plan>,
+    /// The file was open in Word when it was to be written. `<id>.wait` goes in when it is free.
+    pub wait: bool,
+    /// The state of the file that `<id>.wait` was made for.
+    pub wait_for: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Meta {
@@ -330,6 +334,24 @@ impl Store {
     pub fn set_paper(&self, id: &str, p: &crate::back::Paper) -> Result<(), String> {
         self.write(&self.extra(id, "paper")?, p)
     }
+    pub fn wait(&self, id: &str) -> Result<Vec<u8>, String> {
+        unlock(&std::fs::read(self.extra(id, "wait")?).map_err(|e| e.to_string())?)
+    }
+    pub fn set_wait(&self, id: &str, b: Option<&[u8]>) -> Result<(), String> {
+        let p = self.extra(id, "wait")?;
+        match b {
+            Some(b) => std::fs::write(p, lock(b)?).map_err(|e| e.to_string()),
+            None => {
+                let _ = std::fs::remove_file(p);
+                Ok(())
+            }
+        }
+    }
+    /// The transcripts whose Word file still has to be written.
+    pub fn waits(&self) -> Vec<String> {
+        let m: HashMap<String, Seat> = self.read(&self.dir.join("places.vbt")).unwrap_or_default();
+        m.into_iter().filter(|(_, s)| s.wait).map(|(id, _)| id).collect()
+    }
     pub fn form(&self, id: &str) -> Result<Vec<u8>, String> {
         unlock(&std::fs::read(self.extra(id, "form")?).map_err(|_| "The template of this transcript is missing. Choose it again.".to_string())?)
     }
@@ -360,6 +382,10 @@ impl Store {
         let _ = std::fs::remove_file(self.extra(id, "word")?);
         let _ = std::fs::remove_file(self.extra(id, "paper")?);
         let _ = std::fs::remove_file(self.extra(id, "form")?);
+        let _ = self.set_wait(id, None);
+        if self.seat(id).wait {
+            let _ = self.set_seat(id, |s| s.wait = false);
+        }
         std::fs::remove_file(self.path(id)?).map_err(|e| e.to_string())?;
         let mut l = self.listed();
         l.retain(|m| m.id != id);
