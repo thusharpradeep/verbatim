@@ -2,6 +2,8 @@
 
 Turns recordings and videos into transcripts with speakers, and checks transcripts somebody else made. It works on your own computer: recordings never leave it.
 
+**How to use it:** [user manual](MANUAL.md), also as a [PDF](Verbatim-Manual.pdf). You can give the manual to ChatGPT, Claude or another assistant and ask it questions. Never give it recordings or transcripts.
+
 ## Install
 
 1. Open **Releases** on the right and download `Verbatim-Setup.exe`.

@@ -130,7 +130,7 @@ const WHY={ask:'The transcript and the recording differ here.',new:'This is on t
 const due=r=>!r.done&&r.flags.length>0
 const col=i=>`--c:var(--s${((i%8)+8)%8})`
 const nameOf=i=>D.speakers[i]?.name||'Unknown'
-function leave(){fixes.on=null;clearInterval(deep.k);film.close();$('.pill')?.remove();$('#toast').replaceChildren();clearInterval(poll);clearInterval(watch);save.now();audio.pause();audio.removeAttribute('src');audio.load();D=V.doc=null;V.draw=null;closeMenu()}
+function leave(){typed=null;fixes.on=null;clearInterval(deep.k);film.close();$('.pill')?.remove();$('#toast').replaceChildren();clearInterval(poll);clearInterval(watch);save.now();audio.pause();audio.removeAttribute('src');audio.load();D=V.doc=null;V.draw=null;closeMenu()}
 async function open(id,fresh){try{leave();S=await api('state');const d=await api('open',{id});D=V.doc=d;undo=[];redo=[];peaks=null;focusRow=stopAt=wanted=null;cur=curW=-1;number();draw();deep.watch()
   if(fresh&&d.notes.length)toast(d.notes[0].split('\n')[0])
   const s=await ready(id);if(D!=d)return;peaks=s.peaks;if(s.video)film.open(id);audio.src='/sound/'+id;$('.play').disabled=false;V.draw();if(D.fresh&&nameless())whoIs();if(wanted){const[a,b]=wanted;wanted=null;playFrom(a);stopAt=b??null}
@@ -165,19 +165,19 @@ function rowEl(r,i){const isNew=!i||D.rows[i-1].spk!=r.spk,at=focusRow==r.id
  const e=h('.row'+(isNew?'.new':'')+(due(r)?'.todoline':'')+(at?'.at':''),{style:col(r.spk)},
   due(r)&&noOf(r)?h('span.no.num',{'aria-label':'Correction '+noOf(r)},String(noOf(r))):null,
   h('button.t.num',{title:'Listen from here',onclick:()=>playFrom(r.s)},clock(r.s)),
-  h('.body',h('button.who',{title:'Change who says this',onclick(){whoMenu(this,r)}},nameOf(r.spk),ico('down')),at&&due(r)?why(r):fixes.on?.id==r.id&&fixes.bar(r),textEl(r)))
+  h('.body',h('button.who',{title:'Change who says this',onclick(){whoMenu(this,r)}},nameOf(r.spk),ico('down')),at&&(due(r)||typed?.r==r)?why(r):fixes.on?.id==r.id&&fixes.bar(r),textEl(r)))
  els.set(r.id,e);return e}
 // Every place to check has a number that stays the same while you work.
 const asked=r=>(r.alts||[]).filter(a=>a.kind=='ask'||a.kind=='who')
 function number(){let n=0,f=0;for(const r of D.rows){for(const a of r.alts||[])if(a.kind=='fixed')a.no=++f;const q=asked(r);if(q.length)q.forEach(a=>a.no=++n);else if(r.flags.length)r.no=++n}number.all=n;number.fixed=f}
 const noOf=r=>openAlt(r)?.no??r.no??asked(r).at(-1)?.no
-function why(r){const e=whyBar(r),n=noOf(r);if(n)e.prepend(h('b.cno.num',`Correction ${n} of ${number.all}`));return e}
-function whyBar(r){const a=openAlt(r);if(a)return altBar(r,a);if(r.flags.includes('new'))return h('.why',h('span',WHY.new),h('button',{onclick:()=>hear(r)},'Listen again'),h('button',{onclick(){const n=nextDue(r);change(()=>{D.rows.splice(D.rows.indexOf(r),1);focusRow=null});onward(n)}},'Leave it out'),h('button.yes',{title:'Ctrl+Enter',onclick:()=>right(r)},'Add it'))
+function why(r){const e=whyBar(r),n=typed?.r==r&&typed.a?.no||noOf(r);if(n)e.prepend(h('b.cno.num',`Correction ${n} of ${number.all}`));return e}
+function whyBar(r){if(typed?.r==r&&!r.flags.includes('new')&&typed.a?.kind!='who')return typedBar(r);const a=openAlt(r);if(a)return altBar(r,a);if(r.flags.includes('new'))return h('.why',h('span',WHY.new),h('button',{onclick:()=>hear(r)},'Listen again'),h('button',{onclick(){const n=nextDue(r);change(()=>{D.rows.splice(D.rows.indexOf(r),1);focusRow=null});onward(n)}},'Leave it out'),h('button.yes',{title:'Ctrl+Enter',onclick:()=>right(r)},'Add it'))
  return h('.why',h('span',r.guess&&why.open==r.id?`A guess, often wrong: “${r.guess}”`:WHY[['ask','new','deep','gap','recovered','overlap','speaker','words'].find(f=>r.flags.includes(f))]),h('button',{onclick:()=>hear(r)},'Listen again'),r.guess&&r.flags.includes('gap')&&why.open!=r.id&&h('button',{title:'Listen first: seeing a guess can make you hear it',onclick(){why.open=r.id;draw(true)}},'Show a guess'),r.guess&&why.open==r.id&&h('button',{onclick(){const n=nextDue(r);change(()=>{r.text=r.guess;r.words=[];retime(r);r.done=true;focusRow=null});onward(n)}},'Use this'),['gap','recovered','deep'].some(f=>r.flags.includes(f))&&h('button',{onclick(){const n=nextDue(r);change(()=>{D.rows.splice(D.rows.indexOf(r),1);focusRow=null});onward(n)}},'Remove line'),r.text!=INAUDIBLE&&h('button',{title:'Writes [inaudible] over the underlined words, or the whole line if the line itself is in doubt',hidden:r.flags.every(f=>f=='overlap'||f=='speaker'),onclick:()=>cantHear(r)},"Can't hear it"),h('button.yes',{title:'Ctrl+Enter',onclick:()=>right(r)},'Looks right'))}
 function textEl(r){const t=h('.text',{contenteditable:'plaintext-only',spellcheck:'true',role:'textbox','aria-label':'What '+nameOf(r.spk)+' says at '+clock(r.s)});paintText(t,r)
  let before=null
  t.onfocus=()=>{before=snap();t.dirty=false}
- t.oninput=()=>{if(!t.dirty){t.dirty=true;undo.push(before);redo=[];$('.un').disabled=false}r.text=t.textContent.replace(/\s+/g,' ').trim();retime(r);save()}
+ t.oninput=()=>{if(!t.dirty){t.dirty=true;undo.push(before);redo=[];$('.un').disabled=false}const was=typed?.r==r,a=was?typed.a:focusRow==r.id&&due(r)?openAlt(r):null,mine=a?.mine;r.text=t.textContent.replace(/\s+/g,' ').trim();retime(r);save();if(was?mine!=a?.mine:focusRow==r.id&&due(r)){typed={r,a};$('.why',els.get(r.id))?.replaceWith(why(r))}}
  t.onblur=()=>{if(!t.dirty)return;t.dirty=false;if(!r.text){r.text=INAUDIBLE;r.words=[]}if(D?.rows.includes(r)){if(due(r)&&!stillOpen(r)){r.done=true;els.get(r.id)?.classList.remove('todoline');save()}paintText(t,r);side()}}
  t.onclick=()=>{const w=wordAt(r,t);if(w&&!t.dirty)seek(w.s)}
  t.onkeydown=e=>{if(e.key=='Enter'&&!e.ctrlKey){e.preventDefault();split(r,t)}
@@ -197,6 +197,7 @@ function wordAt(r,t){let n=caret(t);if(n<0||!r.words.length)return;for(let i=0,p
 function retime(r){const a=r.words,b=r.text.split(' ').filter(Boolean),k=x=>x.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')||x
  if(!b.length)return void(r.words=[]);let i=0;while(i<a.length&&i<b.length&&k(a[i].t)==k(b[i]))i++
  let j=0;while(j<a.length-i&&j<b.length-i&&k(a[a.length-1-j].t)==k(b[b.length-1-j]))j++
+ if(i<a.length-j||i<b.length-j)for(const x of r.alts||[]){if(x.kind!='ask'||x.done)continue;const at=altAt(r,x);if(at<0)continue;const from=x.n?at:x.before?at:at+1,to=from+x.n,end=a.length-j;if(x.n?i<to&&end>from||i==end&&i>from&&i<to:i<=from&&from<=end)x.mine=true}
  const n=b.length-i-j,cut=a.slice(i,a.length-j),s=cut[0]?.s??a[i-1]?.e??r.s,e=Math.max(s,cut.at(-1)?.e??a[a.length-j]?.s??r.e),d=(e-s)/Math.max(1,n)
  r.words=[...a.slice(0,i).map((w,x)=>({...w,t:b[x]})),...b.slice(i,i+n).map((t,x)=>({t,s:Math.round(s+d*x),e:Math.round(s+d*(x+1)),p:1})),...a.slice(a.length-j).map((w,x)=>({...w,t:b[b.length-j+x]}))]}
 function split(r,t){const n=caret(t),txt=t.textContent,A=txt.slice(0,n).trim(),B=txt.slice(n).trim();if(!A||!B)return;t.dirty=false
@@ -263,10 +264,10 @@ function recheck(at){const go=relabel;menu(at,[h('div',{style:'padding:7px 10px;
 const atRow=()=>{const r=focusRow&&D.rows.find(r=>r.id==focusRow),t=now();return r&&(!audio.src||wanted||t>=Math.min(r.s,...(r.alts||[]).map(a=>a.s-900))-900&&t<=Math.max(r.e,...(r.alts||[]).map(a=>a.e+500))+900)?r:null}
 const from=()=>{const t=now(),i=D.rows.findIndex(r=>r.s>=t-300);return i<0?D.rows.length:i}
 function nextDue(after=atRow()){return D.rows.slice(after?D.rows.indexOf(after)+1:from()).find(due)||null}
-function goTo(r){if(!r)return;focusRow=r.id;draw(true);const e=els.get(r.id);e.scrollIntoView({block:'center'});hear(r)}
+function goTo(r){if(!r)return;typed=null;focusRow=r.id;draw(true);const e=els.get(r.id);e.scrollIntoView({block:'center'});hear(r)}
 const firstDue=()=>D.rows.find(due)
 function onward(n){if(n)return goTo(n);audio.pause();firstDue()?toast('Nothing more to check from here on','Go to the first one',()=>goTo(firstDue())):toast('Nothing left to check')}
-function right(r){const a=openAlt(r);if(a)return settle(r,a);const n=nextDue(r);change(()=>{r.done=true;focusRow=null});onward(n)}
+function right(r){if(typed?.r==r&&typed.a&&typed.a.kind!='who')return typedNext(r);typed=null;const a=openAlt(r);if(a)return settle(r,a);const n=nextDue(r);change(()=>{r.done=true;focusRow=null});onward(n)}
 // The count follows the recording: what is behind you is no longer in the big number.
 function ahead(){const b=$('.todo');if(!b||!D)return;const f=atRow(),k=f?D.rows.indexOf(f):from(),all=D.rows.filter(due).length,n=D.rows.slice(k).filter(due).length,old=all-n
  b.classList.toggle('clear',!all);const[t,p,go]=[$('b',b),$('p',b),$('button',b)];go.hidden=!all
@@ -279,13 +280,17 @@ const cutq=(x,n=46)=>{x=x.replace(/[,.;:]+$/,'');return'“'+(x.length>n?x.slice
 const altAt=(r,a)=>r.words.findIndex(w=>w.s==a.at)
 const openAlt=r=>(r.alts||[]).find(a=>!a.done&&(a.kind=='who'||a.kind=='ask'&&altAt(r,a)>=0))
 // After typing: a place whose word is gone has been dealt with.
-const stillOpen=r=>{for(const a of r.alts||[])if(a.kind=='ask'&&altAt(r,a)<0)a.done=true;return!!openAlt(r)}
+const stillOpen=r=>{for(const a of r.alts||[])if(a.kind=='ask'&&(a.mine||altAt(r,a)<0))a.done=true;return!!openAlt(r)}
+// The line that is being checked and was typed in: what the user wrote is the answer, and there is a way on.
+let typed=null
+function typedBar(r){const a=typed.a,free=!a||a.mine||a.done,say=free?'':a.say;return h('.why',h('span',free?'Changed by you. Your words are used.':say?`You edited this line. Here I hear ${cutq(say,70)}.`:`You edited this line. I don't hear ${cutq(altText(r,a),70)} here.`),h('button',{onclick:()=>hear(r,a||undefined)},'Listen again'),free?null:h('button',{onclick:()=>settle(r,a,say)},say?'Use '+cutq(say,24):'Remove it'),h('button.yes',{title:'Ctrl+Enter',onclick:()=>typedNext(r)},'Done, next'))}
+function typedNext(r){const a=typed.a,n=nextDue(r);if(a)a.done=true;const more=stillOpen(r);typed=null;if(!more){r.flags=r.flags.filter(f=>f!='ask');r.done=true;focusRow=null}draw(true);save();more?hear(r):onward(n)}
 const altText=(r,a)=>{const i=altAt(r,a);return i<0?'':r.words.slice(i,i+a.n).map(w=>w.t).join(' ')}
 function putWords(r,a,say){let i=altAt(r,a);if(i<0)return;const old=r.words.slice(i,i+a.n),t=say.split(' ').filter(Boolean);if(!a.n&&!a.before)i++
  const s=old[0]?.s??Math.max(a.s,(r.words[i-1]?.s??-1)+1),e=Math.max(s+t.length*2,old.at(-1)?.e??a.e),d=(e-s)/Math.max(1,t.length);r.words.splice(i,a.n,...t.map((x,k)=>({t:x,s:Math.round(s+d*k),e:Math.round(s+d*(k+1)),p:1})))
  a.n=t.length;if(t.length){a.at=s;a.before=false}r.text=r.words.map(w=>w.t).join(' ')||INAUDIBLE}
 // One place is settled: take what was heard, or (say == null) keep the text.
-function settle(r,a,say=null){const n=nextDue(r);let more;change(()=>{if(say!=null){if(a.kind=='who'){const i=D.speakers.findIndex(s=>s.name==say);if(i>=0)r.spk=i}else putWords(r,a,say)}a.done=true;more=openAlt(r);if(!more){r.flags=r.flags.filter(f=>f!='ask');if(!r.flags.length)r.done=true;if(!due(r))focusRow=null}})
+function settle(r,a,say=null){const n=nextDue(r);let more;typed=null;change(()=>{for(const x of r.alts||[])if(x.mine)x.done=true;if(say!=null){if(a.kind=='who'){const i=D.speakers.findIndex(s=>s.name==say);if(i>=0)r.spk=i}else putWords(r,a,say)}a.done=true;more=openAlt(r);if(!more){r.flags=r.flags.filter(f=>f!='ask');if(!r.flags.length)r.done=true;if(!due(r))focusRow=null}})
  if(due(r)){draw(true);hear(r)}else onward(n)}
 function altBar(r,a){const was=altText(r,a),again=h('button',{onclick:()=>hear(r,a)},'Listen again'),yes=(t,say)=>h('button.yes',{title:say==null?'Ctrl+Enter':'',onclick:()=>settle(r,a,say)},t),no=(t,say=null)=>h('button',{title:say==null?'Ctrl+Enter':'',onclick:()=>settle(r,a,say)},t)
  if(a.kind=='who')return h('.why',h('span',`The transcript gives this to ${nameOf(r.spk)}. It sounds like ${a.say}.`),again,no('Keep '+nameOf(r.spk)),yes('Change to '+a.say,a.say))
@@ -487,7 +492,7 @@ addEventListener('keydown',e=>{if(e.key=='Escape'&&closeMenu()){menu.back?.focus
  if((e.ctrlKey&&e.code=='Space')||(e.code=='Space'&&!typing&&!e.target.closest('button'))){e.preventDefault();toggle()}
  else if(e.altKey&&!e.ctrlKey&&/^Digit[1-9]$/.test(e.code)){const p=target(),i=e.code[5]-1;if(p){e.preventDefault();if(D.speakers[i])give(p,i,e.shiftKey);else toast(`There is no speaker ${i+1}`)}}
  else if(e.altKey&&(k=='arrowleft'||k=='arrowright')){e.preventDefault();skip(k=='arrowleft'?-3:3)}
- else if(e.ctrlKey&&k=='enter'){e.preventDefault();document.activeElement.blur();const r=D.rows.find(r=>r.id==focusRow&&due(r));r?right(r):onward(nextDue())}
+ else if(e.ctrlKey&&k=='enter'){e.preventDefault();document.activeElement.blur();const r=D.rows.find(r=>r.id==focusRow&&(due(r)||typed?.r==r));r?right(r):onward(nextDue())}
  else if(e.ctrlKey&&k=='i'){e.preventDefault();unheard()}
  else if(e.ctrlKey&&k=='f'){e.preventDefault();find()}
  else if(e.ctrlKey&&k=='s'){e.preventDefault();D.word?saveWord():exportMenu($('.top .main'))}
