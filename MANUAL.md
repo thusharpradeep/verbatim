@@ -1,6 +1,6 @@
 # Verbatim: user manual
 
-For version 1.3.0. Verbatim runs on Windows 10 and 11.
+For version 1.3.1. Verbatim runs on Windows 10 and 11.
 
 ## Read this first
 
@@ -41,7 +41,7 @@ Recordings stay on your laptop, or go encrypted to the second laptop if you use 
 
 1. Click **Check a transcript**.
 2. **Transcript:** click **Choose file** for a Word or text file, or **Paste text**.
-3. **Recording:** click **Choose file** and pick the audio or video.
+3. **Recording:** click **Choose file** and pick the audio or video. You can also drop both files on this window. A green box with a check mark shows that a file is chosen. **Change** picks another one.
 4. **Word template** (optional): click **Choose template**. Click the first line that the transcript should replace, then the last one, if Verbatim does not find them itself. An empty line with only a name after the last one, such as "QUESTION:", is replaced too. Verbatim shows how a question and an answer will look. Click **Looks right**. The template is remembered for the next time. **Don't use** switches it off for this check.
 5. **Keep every "um" and repeated word:** leave this on for a word-for-word transcript.
 6. **UK spelling:** colour, centre, realise.

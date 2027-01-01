@@ -58,7 +58,7 @@ async function home(){leave();clearInterval(home.k);S=await api('state');lang=S.
     h('div',h('label',{for:'lang'},'Language'),h('select#lang'.replace('#lang',''),{id:'lang',onchange(){lang=S.settings.language=this.value;api('settings',S.settings)}},LANGS.map(([v,t])=>h('option',{value:v,selected:v==lang},t)))),
     h('p.soft.note',away()?`Drop a file anywhere. ${S.local.server} does the work, then the transcript is kept on this laptop. Nothing leaves your two laptops.`:'You can also drop a file anywhere. Nothing leaves this computer.')),
    h('.later')),
-   h('section.past',h('h2','Your transcripts'),h('.list',list.length?list:h('p.soft',{style:'padding:0 12px'},'Finished transcripts are kept here. To see how it works first, ',h('button',{style:'all:unset;cursor:pointer;text-decoration:underline;color:var(--ink)',onclick:()=>begin(null)},'try the practice conversation'),'.'))))));later();fresh.look()}
+   h('section.past',h('h2','Your transcripts'),h('.list',list.length?list:h('.none',h('span.tile.page',ico('page')),h('p','Finished transcripts are kept here.'),h('button.line',{onclick:()=>begin(null)},'Try the practice conversation')))))));later();fresh.look()}
 /* New versions. Each laptop looks for its own and fetches it behind everything else. */
 const fresh={u:null,
  async look(){const b=$('.newver');if(!b)return;const u=fresh.u=await api('update').catch(()=>null);if(!u||!b.isConnected)return;const s=u.is;b.hidden=s.state!='ready';if(b.hidden||fresh.shown==b)return;fresh.shown=b
@@ -84,8 +84,8 @@ setInterval(()=>busyNow.look(),1000)
 function later(){clearInterval(watch);const draw=()=>{const b=$('.home .later');if(!b)return clearInterval(watch);const f=S.fetch;fill(b,f.running||f.problem?h('.hint',h('b',f.running?'Getting the optional files':'The optional files are not complete'),fetchBar(draw)):null);if(!f.running&&!f.problem)clearInterval(watch)};draw();if(S.fetch.running||S.fetch.problem)watchFiles(draw)}
 async function begin(path,again,of){try{const r=path||of?await sent(api('start',{path:path||undefined,of,speakers:people,language:lang,again})):await api('sample')
   if(r.open)return open(r.open);if(r.setup)return setup();working()}catch(e){if(e.message!='stopped')fail(e,'This recording could not be started')}}
-window.dragging=on=>{$('#drop').hidden=!on||!!$('.work,dialog')}
-window.dropped=p=>{$('#drop').hidden=true;if($('.work')||!p.length)return;if($('dialog'))return;save.now();const text=p.find(x=>/\.(docx?|txt)$/i.test(x));if(text)return proofBox({word:text,path:p.find(x=>x!=text)});begin(p[0]);if(p.length>1)toast('One recording at a time. Starting with the first.')}
+window.dragging=on=>{$('#drop').hidden=!on||!!$('.work,dialog');$('.slots')?.classList.toggle('over',!!on)}
+window.dropped=p=>{$('#drop').hidden=true;$('.slots')?.classList.remove('over');if($('.work')||!p.length)return;if(proofBox.on)return proofBox.on(p);if($('dialog'))return;save.now();const text=p.find(x=>/\.(docx?|txt)$/i.test(x));if(text)return proofBox({word:text,path:p.find(x=>x!=text)});begin(p[0]);if(p.length>1)toast('One recording at a time. Starting with the first.')}
 
 /* ---------- First run and settings ---------- */
 const gb=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':Math.max(1,Math.round(b/1e6))+' MB'
@@ -129,7 +129,7 @@ const ends=s=>new Date(Date.now()+s*1000).toLocaleTimeString([],{hour:'numeric',
 const stepTime=s=>s.secs==null?'':s.state=='done'?(s.secs<2?'':'took '+span(s.secs)):s.state=='on'?(s.secs<15?'almost done':`about ${span(s.secs)} left`):s.secs<5?'a few seconds':'about '+span(s.secs)
 const allTime=j=>j.left==null?'Working out how long this takes…':j.left<20?'Almost done':`About ${span(j.left)} left`
 let poll
-function working(){clearInterval(poll);const ol=h('ol.steps'),live=h('.live',{tabindex:'0','aria-label':'Transcript so far'},h('p.soft','The words appear here as they are written.')),title=h('h1.name'),lead=h('p.soft'),all=h('.eta',{role:'status'})
+function working(){clearInterval(poll);const ol=h('ol.steps'),live=h('.live',{tabindex:'0','aria-label':'Transcript so far'},h('p.soft.empty',ico('wave'),'The words appear here as they are written.')),title=h('h1.name'),lead=h('p.soft'),all=h('.eta',{role:'status'})
  root.replaceChildren(h('main.work',h('section',title,lead,all,ol,h('button.line',{onclick(){this.disabled=true;this.textContent='Stopping…';api('cancel')}},'Cancel')),live))
  let n=0,seen=['sound']
  const tick=async()=>{const j=await api('job').catch(()=>null);if(!j||!$('.work'))return
@@ -445,10 +445,13 @@ async function saveWord(){if(D.fresh&&nameless()&&!await confirmBox('Some speake
 
 async function proofBox(p={}){S=await api('state');const s=S.settings,base=x=>x.split(/[\\/]/).pop();let t=await api('template-info').catch(()=>({name:''})),paste=false,use=!!t.name;const d=box('',h('div')),put=()=>api('settings',s).catch(fail)
  const ready=()=>(p.word||p.text?.trim())&&(p.id||p.path)&&(!use||t.plan)
+ const slot=(i,title,text,full,...b)=>h('.slot2'+(full?'.full':''),h('span.tile'+(i=='page'?'.page':''),ico(full?'ok':i)),h('b',title),h('small',{title:full?text:null},text),h('.two',b))
+ // Files can be dropped on this window too.
+ proofBox.on=l=>{for(const f of l)if(/\.(docx?|txt)$/i.test(f)){p.word=f;p.text='';paste=false}else{p.path=f;p.id=null}draw()};d.addEventListener('close',()=>proofBox.on=null)
  const draw=()=>{const plain=paste||/\.txt$/i.test(p.word||'');fill(d,h('h2','Check a transcript'),h('p.soft','Verbatim compares it with the recording, corrects small mistakes, asks you about the rest and saves a Word file. The original is not changed.'),
-  h('.set',h('div',h('b','Transcript'),h('small',p.word?base(p.word):paste?'Paste the text below.':'A Word file, a text file, or pasted text.')),h('div.two',h('button.line',{async onclick(){const r=await api('pick',{word:true}).catch(fail);if(r?.path){p.word=r.path;p.text='';paste=false;draw()}}},'Choose file'),h('button.line',{onclick(){paste=true;p.word=null;draw();$('textarea',d).focus()}},'Paste text'))),
+  h('.slots',slot('page','Transcript',p.word?base(p.word):paste?(p.text?.trim()?'Pasted text':'Paste the text below.'):'A Word file, a text file, or pasted text.',p.word||p.text?.trim(),h('button.line',{async onclick(){const r=await api('pick',{word:true}).catch(fail);if(r?.path){p.word=r.path;p.text='';paste=false;draw()}}},p.word?'Change':'Choose file'),h('button.line',{onclick(){paste=true;p.word=null;draw();$('textarea',d).focus()}},'Paste text')),
+   slot('wave','Recording',p.id?p.name:p.path?base(p.path):'The audio or video it was made from.',p.id||p.path,h('button.line',{async onclick(){const r=await api('pick').catch(fail);if(r?.path){p.path=r.path;p.id=null;draw()}}},p.id||p.path?'Change':'Choose file'))),
   paste?h('textarea',{rows:'7',placeholder:'Speaker A: …','aria-label':'Transcript text',oninput(){p.text=this.value;$('.main',d).disabled=!ready()}},p.text||''):null,
-  h('.set',h('div',h('b','Recording'),h('small',p.id?p.name:p.path?base(p.path):'The audio or video it was made from.')),h('button.line',{async onclick(){const r=await api('pick').catch(fail);if(r?.path){p.path=r.path;p.id=null;draw()}}},'Choose file')),
   h('.set',h('div',h('b','Word template'),h('small',!use?(t.name?`Not used. ${t.name} is remembered.`:plain||!p.word?'None chosen. The result is a plain Word document.':'None chosen. The Word file keeps its own layout.'):t.plan?`${t.name}. Used every time until you change it.`:`${t.name}: show where the transcript goes.`)),h('div.two',t.name?h('button.line',{onclick(){use=!use;draw()}},use?"Don't use":'Use it'):null,h('button.line',{async onclick(){try{const r=await api('template');if(r.cancelled)return;t=r;use=true;S=await api('state');Object.assign(s,S.settings);draw();placeBox(t,x=>{t=x;draw()})}catch(e){fail(e,'This template cannot be used')}}},t.name?'Change':'Choose template'),use&&t.name?h('button.line',{onclick:()=>placeBox(t,x=>{t=x;draw()})},t.plan?'See result':'Show where'):null)),
   h('label.set',h('div',h('b','Keep every “um” and repeated word'),h('small','Turn off for a cleaned-up transcript.')),h('input',{type:'checkbox',checked:s.strict,onchange(){s.strict=this.checked;put()}})),
   h('label.set',h('div',h('b','UK spelling'),h('small','Colour, centre, realise.')),h('input',{type:'checkbox',checked:s.uk,onchange(){s.uk=this.checked;put()}})),
@@ -534,7 +537,7 @@ function loop(){if(audio.paused||!D)return;if(stopAt&&now()>=stopAt){stopAt=null
 function tickUI(follow){if(!D||!$('.clock'))return;film.sync();const t=now();if(!$('.clock.wait'))$('.clock').textContent=`${clock(t)} / ${clock(D.ms)}`;$('.ribbon').setAttribute('aria-valuenow',Math.round(t/1000));$('.ribbon').setAttribute('aria-valuetext',clock(t));V.draw()
  let i=-1;for(let a=0,b=D.rows.length-1;a<=b;){const m=a+b>>1;if(D.rows[m].s<=t){i=m;a=m+1}else b=m-1}
  const r=D.rows[i],w=r&&t<=r.e+250?r.words.findLastIndex(w=>w.s<=t+40):-1,far=from();if(far!=ahead.at){ahead.at=far;ahead()}if(i==cur&&w==curW)return
- $('.now',root)?.classList.remove('now');const e=r&&els.get(r.id),x=e&&$('.text',e);if(w>=0&&!x.dirty)x.children[w]?.classList.add('now')
+ $('.now',root)?.classList.remove('now');const e=r&&els.get(r.id),x=e&&$('.text',e);if(!e?.classList.contains('on')){$('.row.on')?.classList.remove('on');e?.classList.add('on')}if(w>=0&&!x.dirty)x.children[w]?.classList.add('now')
  if(i!=cur&&follow&&e&&!$('.text:focus')&&(!focusRow||live)&&!$('dialog')&&!(live&&$('.why:hover'))){const b=e.getBoundingClientRect(),s=$('.sheet').getBoundingClientRect();if(b.top<s.top+50||b.bottom>s.bottom-90)$('.sheet').scrollTo({top:$('.sheet').scrollTop+b.top-s.top-s.height*.3,behavior:'smooth'})}
  cur=i;curW=w}
 function boost(){boost.on=!boost.on;$('.boost').setAttribute('aria-pressed',String(boost.on));if(!boost.ctx){const c=boost.ctx=new AudioContext,s=c.createMediaElementSource(audio),k=c.createDynamicsCompressor(),g=c.createGain();k.threshold.value=-46;k.ratio.value=9;k.knee.value=14;k.attack.value=.004;k.release.value=.22;g.gain.value=3.2;boost.s=s;boost.k=k;k.connect(g).connect(c.destination)}
